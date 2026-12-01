@@ -33,7 +33,6 @@ the API running.
 ## Contents
 
 - [Quick start](#quick-start)
-- [Upgrading from an earlier install](#upgrading-from-an-earlier-install)
 - [Trying it in the terminal](#trying-it-in-the-terminal)
 - [Updating the data](#updating-the-data)
 - [Query guide](#query-guide)
@@ -62,8 +61,7 @@ pip install git+https://github.com/thumybanh/flare-record.git@v1.0.0
 Check what you have with `python -c "import flare_record; print(flare_record.__version__)"`.
 Each release ships the snapshot it was built with (v1.0.0: built 2026-11-17, 189,556 flares), so
 quote the release number and the date of your last `flare-record-update` when you report results.
-To follow the newest code instead, leave off `@v1.0.0`. Installed it before the source was renamed to `SSW`? See
-[Upgrading from an earlier install](#upgrading-from-an-earlier-install).
+To follow the newest code instead, leave off `@v1.0.0`.
 
 For development, clone it and install editable instead:
 
@@ -119,34 +117,6 @@ Wrote 188936 rows to /Users/you/.flare_record/flares.db
 
 It replaces your database each time, including any updates you made, so most people
 never need it.
-
-## Upgrading from an earlier install
-
-The `v1.0.0` release was updated: the source first called `LMSAL` is now called `SSW`. The
-data is the same. Because the version number did not change, `pip` may keep a copy you already
-have, so force the new one:
-
-```bash
-pip install --force-reinstall --no-cache-dir git+https://github.com/thumybanh/flare-record.git@v1.0.0
-```
-
-The first build stays available as the tag `v1.0.0-lmsal`.
-
-- **Typing the old name still works.** `getData(source='LMSAL')`,
-  `update_database('lmsal')` and `flare-record-update --source lmsal` mean `SSW`.
-- **Results use the new name.** Rows come back with `'source': 'SSW'`, and
-  `update_database()` returns its counts under `'SSW'`. Code that compares against
-  `'LMSAL'`, such as `r['source'] == 'LMSAL'` or `results['LMSAL']`, needs `'SSW'`.
-- **Your database is converted for you.** The first query or update after upgrading
-  renames its `LMSAL` rows and prints one line saying how many. It happens in a single
-  transaction (completely or not at all), and no other value changes. If the database
-  holds both names, a flare stored under each is kept once; rows that differ in
-  anything other than a missing position are all kept.
-- **A read-only database** can't be converted. Queries still work and report `SSW`;
-  an update stops and says why.
-- **The first build can't read a converted database under the old name.** If you go back
-  to `v1.0.0-lmsal`, `source='LMSAL'` finds nothing in it. Copy `~/.flare_record/flares.db`
-  somewhere first if you need to switch between versions.
 
 ## Trying it in the terminal
 
