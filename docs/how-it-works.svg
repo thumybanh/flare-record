@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 760" width="1200" height="760" role="img" aria-labelledby="title desc">
   <title id="title">How flare_record works</title>
-  <desc id="desc">flares.db, one SQLite file of LMSAL, NOAA and NCEI flares, ships inside the package and is copied to your home folder on first use. flare-record-update adds newer flares from the three sources. getData turns your filters into one SQL query on that file and returns a list of flares.</desc>
+  <desc id="desc">flares.db, one SQLite file of SSW, NOAA and NCEI flares, ships inside the package and is copied to your home folder on first use. flare-record-update adds newer flares from the three sources. getData turns your filters into one SQL query on that file and returns a list of flares.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" fill="#5b6672"/>
@@ -27,7 +27,7 @@
 
   <!-- title -->
   <text x="40" y="54" class="t h1">flare_record</text>
-  <text x="40" y="82" class="t sub muted">LMSAL, NOAA and NCEI solar flares in one local SQLite file: it ships with the package and updates on demand.</text>
+  <text x="40" y="82" class="t sub muted">SSW, NOAA and NCEI solar flares in one local SQLite file: it ships with the package and updates on demand.</text>
 
   <!-- ============ column 1: get the database ============ -->
   <circle cx="51" cy="122" r="11" fill="#2a78d6"/>
@@ -44,7 +44,7 @@
   <text x="58" y="290" class="m h3">flare-record-update</text>
   <text x="58" y="310" class="t s12 muted">or update_database() from Python, when you type it</text>
   <rect x="56" y="326" width="328" height="54" rx="6" class="row"/>
-  <text x="70" y="346" class="m s13">LMSAL</text>
+  <text x="70" y="346" class="m s13">SSW</text>
   <text x="70" y="366" class="t s12 muted">snapshots since newest − 7 days, merged</text>
   <rect x="56" y="388" width="328" height="54" rx="6" class="row"/>
   <text x="70" y="408" class="m s13">NOAA</text>
@@ -92,7 +92,7 @@
     <text x="600" y="552">position</text>
   </g>
   <line x1="500" y1="568" x2="700" y2="568" stroke="#bfe3d1"/>
-  <text x="600" y="590" text-anchor="middle" class="t s12 muted">LMSAL, NOAA or NCEI per row</text>
+  <text x="600" y="590" text-anchor="middle" class="t s12 muted">SSW, NOAA or NCEI per row</text>
   <text x="600" y="608" text-anchor="middle" class="t s12 muted">5 indexes keep filters fast</text>
 
   <!-- ============ column 3: query it ============ -->
@@ -111,7 +111,7 @@
     <text x="838" y="320">activeRegion=<tspan fill="#a3450f">13664</tspan>)</text>
   </g>
   <text x="818" y="352" class="t s12 muted">Every filter is optional; filters combine with AND.</text>
-  <text x="818" y="372" class="t s12 muted">source is LMSAL, NOAA or NCEI; text is case-insensitive.</text>
+  <text x="818" y="372" class="t s12 muted">source is SSW, NOAA or NCEI; text is case-insensitive.</text>
 
   <!-- query goes into the file, rows come back -->
   <path d="M800,300 L724,300" class="line" marker-end="url(#arrow)"/>

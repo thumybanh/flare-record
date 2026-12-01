@@ -1,11 +1,11 @@
 import re
 from datetime import date, datetime, timedelta, timezone
 
-from .db import connect 
+from .db import RENAMED_SOURCES, canonical_source, connect
 from .setup import CLASS_RE
 
  
-VALID_SOURCES = {"NOAA", "LMSAL", "NCEI"}
+VALID_SOURCES = {"NOAA", "SSW", "NCEI"}
 VALID_FAMILIES = {"A", "B", "C", "M", "X"}
 
 def _goes_class_condition(GOESclass):
@@ -78,7 +78,8 @@ def _timerange_bounds(timerange):
 def getData(source=None, timerange=None, flareType=None, GOESclass=None, activeRegion=None):
     """Returns matching flares from the local database as a list of dicts, sorted by begin time.
 
-    source: "NOAA", "LMSAL", "NCEI" (present once update_database() has added it), or a list of them; omit for all.
+    source: "NOAA", "SSW", "NCEI" (present once update_database() has added it), or a list of them; omit for all.
+            "LMSAL", the name SSW had in earlier builds, is still accepted. Returned rows always say "SSW".
     timerange: "2024", "202405", "20240514", "2024-05-14", a date/datetime, or a (start, end) pair of those.
                A flare matches if it began inside the range (UTC).
     flareType: class family, "A" through "X".
@@ -91,11 +92,13 @@ def getData(source=None, timerange=None, flareType=None, GOESclass=None, activeR
     params = []
  
     if source is not None:
-        # One source as a string, or several as a list, e.g. ["NOAA", "LMSAL"].
+        # One source as a string, or several as a list, e.g. ["NOAA", "SSW"].
         sources = [source] if isinstance(source, str) else list(source) if isinstance(source, (list, tuple, set)) else None
-        if not sources or not all(isinstance(s, str) and s.strip().upper() in VALID_SOURCES for s in sources):
+        if not sources or not all(isinstance(s, str) and canonical_source(s) in VALID_SOURCES for s in sources):
             raise ValueError(f"source must be one of {sorted(VALID_SOURCES)} or a list of them, got {source!r}")
-        sources = sorted({s.strip().upper() for s in sources})
+        sources = sorted({canonical_source(s) for s in sources})
+        # also match the old name, for a database that couldn't be converted (read-only)
+        sources += [old for old, new in RENAMED_SOURCES.items() if new in sources]
         conditions.append(f"source IN ({', '.join('?' for _ in sources)})")
         params.extend(sources)
  
@@ -121,10 +124,12 @@ def getData(source=None, timerange=None, flareType=None, GOESclass=None, activeR
         conditions.append("active_region = ?")
         params.append(_active_region_number(activeRegion))
  
-    query = "SELECT source, begin_time, peak_time, end_time, goes_class, active_region FROM flares"
+    renames = " ".join(f"WHEN '{old}' THEN '{new}'" for old, new in RENAMED_SOURCES.items())
+    query = (f"SELECT CASE source {renames} ELSE source END AS source, "
+             "begin_time, peak_time, end_time, goes_class, active_region FROM flares")
     if conditions:
         query += " WHERE " + " AND ".join(conditions)
-    query += " ORDER BY begin_time"
+    query += " ORDER BY begin_time, rowid"   # flares starting together come back in the order they were stored
  
     conn = connect()
     try:

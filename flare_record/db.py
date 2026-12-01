@@ -22,6 +22,13 @@ DEFAULT_DB_PATH = Path.home() / ".flare_record" / "flares.db"
 BUNDLED_DB_PATH = Path(__file__).parent / "data" / "flares.db"
 REQUIRED_COLUMNS = {"source", "begin_time", "peak_time", "end_time",
                     "goes_class", "goes_family", "goes_magnitude", "active_region"}
+# sources renamed since earlier builds: old name -> the name used now. The old one is still accepted everywhere.
+RENAMED_SOURCES = {"LMSAL": "SSW"}
+
+def canonical_source(name):
+    """'ssw' -> 'SSW', and the old name 'lmsal' -> 'SSW'."""
+    name = name.strip().upper()
+    return RENAMED_SOURCES.get(name, name)
 
 def get_db_path(): 
     override = os.environ.get("FLARE_RECORD_DB")
@@ -74,8 +81,79 @@ def validate_database(path):
         if conn is not None:
             conn.close()
 
+def migrate_source_names(path):
+    """Renames rows stored under an old source name (LMSAL, now SSW) by an earlier version.
+
+    All in one transaction, so it happens completely or not at all, and running it again does
+    nothing. A database holding both names must not end up with a record twice: an old-name row
+    that equals a new-name row in every column is dropped instead of renamed. The two may also
+    differ only because one has no position (older databases didn't store it); then one row stays,
+    with the position. Rows that differ in anything else are separate records and are all kept.
+    Each new-name row absorbs at most one old one, so repeats within one name are left as they are.
+
+    Returns (rows renamed, old rows that were already there under the new name).
+    """
+    conn = sqlite3.connect(str(path), timeout=30, isolation_level=None)   # transactions are explicit here
+    try:
+        stored = [old for old in RENAMED_SOURCES
+                  if conn.execute("SELECT 1 FROM flares WHERE source = ? LIMIT 1", (old,)).fetchone()]
+        if not stored:
+            return 0, 0
+        conn.execute("BEGIN IMMEDIATE")   # one writer at a time; whoever comes second finds nothing to do
+        try:
+            has_position = "position" in {row[1] for row in conn.execute("PRAGMA table_info(flares)")}
+            renamed = absorbed = 0
+            for old in stored:
+                new = RENAMED_SOURCES[old]
+                absorbed += _absorb_twins(conn, old, new, has_position)
+                renamed += conn.execute("UPDATE flares SET source = ? WHERE source = ?", (new, old)).rowcount
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+    finally:
+        conn.close()
+    if renamed or absorbed:
+        extra = f"; {absorbed} were already there as SSW and were not duplicated" if absorbed else ""
+        print(f"Renamed {renamed} LMSAL flares to SSW in {path}{extra}")
+    return renamed, absorbed
+
+def _absorb_twins(conn, old, new, has_position):
+    """Deletes each old-name row that is already stored under the new name; returns how many."""
+    query = ("SELECT rowid, " + ("position" if has_position else "NULL") + ", begin_time, peak_time, end_time, "
+             "goes_class, goes_family, goes_magnitude, active_region FROM flares WHERE source = ? ORDER BY rowid")
+    free = {}   # the other columns -> the new-name rows not yet paired, as [rowid, position]
+    for rowid, position, *record in conn.execute(query, (new,)):
+        free.setdefault(tuple(record), []).append([rowid, position])
+    if not free:
+        return 0
+
+    waiting = [(rowid, position, tuple(record)) for rowid, position, *record in conn.execute(query, (old,))]
+    absorbed = 0
+    # exact twins first, so a row without a position can't take the partner of one that matches exactly
+    for same in (lambda a, b: a == b, lambda a, b: a is None or b is None):
+        left = []
+        for rowid, position, record in waiting:
+            twins = free.get(record, [])
+            twin = next((t for t in twins if same(position, t[1])), None)
+            if twin is None:
+                left.append((rowid, position, record))
+                continue
+            twins.remove(twin)
+            if has_position and twin[1] is None and position is not None:
+                conn.execute("UPDATE flares SET position = ? WHERE rowid = ?", (position, twin[0]))
+            conn.execute("DELETE FROM flares WHERE rowid = ?", (rowid,))
+            absorbed += 1
+        waiting = left
+    return absorbed
+
 def connect():
     path = get_db_path()
     install_bundled_database(path)
     validate_database(path)
+    try:
+        migrate_source_names(path)
+    except sqlite3.OperationalError:
+        pass   # read-only or busy: left as it is. getData reads the old name as SSW, and converts it when it can
     return sqlite3.connect(str(path))

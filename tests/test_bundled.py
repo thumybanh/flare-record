@@ -76,4 +76,4 @@ def test_the_snapshot_in_the_package_is_a_valid_database_with_all_three_sources(
         sources = {row[0] for row in conn.execute("SELECT DISTINCT source FROM flares")}
     finally:
         conn.close()
-    assert sources == {"LMSAL", "NOAA", "NCEI"}
+    assert sources == {"SSW", "NOAA", "NCEI"}

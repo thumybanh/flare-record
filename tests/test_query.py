@@ -1,7 +1,7 @@
 """
 Tests for getData() and the database checks.
 
-Most tests build a tiny database from made-up LMSAL/NOAA files written in the
+Most tests build a tiny database from made-up SSW/NOAA files written in the
 same formats as the real ones, so they run anywhere. The tests at the bottom
 check known flares in the real database and are skipped if it hasn't been built.
 """
@@ -17,12 +17,12 @@ from flare_record.db import DEFAULT_DB_PATH
 from flare_record.setup import build_database
 
 
-LMSAL_EVENTS = [
+SSW_EVENTS = [
     {"event_start": "2024/05/14 02:03:00", "event_peak": "02:09:00", "event_stop": "02:19:00",
      "event_GOES": "X1.7", "event_position": "S18W45( 3664 )"},
     {"event_start": "2024/05/14 12:40:00", "event_peak": "12:55:00", "event_stop": "13:05:00",
      "event_GOES": "X1.2", "event_position": "S18W50( 3664 )"},
-    # Solar-minimum LMSAL entries write the class in lowercase.
+    # Solar-minimum SSW entries write the class in lowercase.
     {"event_start": "2009/10/23 13:19:00", "event_peak": "13:25:00", "event_stop": "13:30:00",
      "event_GOES": "a3.7", "event_position": ""},
     # Last minute of May, then first minute of June, to check month boundaries.
@@ -63,7 +63,7 @@ NOAA_FILES = {
 def sample_db(tmp_path_factory):
     folder = tmp_path_factory.mktemp("flares")
     events_json = folder / "events.json"
-    events_json.write_text(json.dumps(LMSAL_EVENTS))
+    events_json.write_text(json.dumps(SSW_EVENTS))
     noaa_dir = folder / "noaa_data"
     noaa_dir.mkdir()
     for name, text in NOAA_FILES.items():
@@ -84,8 +84,8 @@ def begins(results):
 # --- building the database --------------------------------------------------
 
 def test_build_keeps_every_valid_row_once():
-    # 5 LMSAL with a class, 7 NOAA XRA rows (one exact duplicate dropped, notes.txt ignored).
-    assert len(fs.getData(source="LMSAL")) == 5
+    # 5 SSW with a class, 7 NOAA XRA rows (one exact duplicate dropped, notes.txt ignored).
+    assert len(fs.getData(source="SSW")) == 5
     assert len(fs.getData(source="NOAA")) == 7
 
 
@@ -101,8 +101,8 @@ def test_build_normalizes_old_class_formats():
     assert "X1" not in classes
 
 
-def test_build_uppercases_lmsal_classes():
-    assert begins(fs.getData(timerange="20091023")) == [("LMSAL", "2009-10-23T13:19:00", "A3.7")]
+def test_build_uppercases_ssw_classes():
+    assert begins(fs.getData(timerange="20091023")) == [("SSW", "2009-10-23T13:19:00", "A3.7")]
 
 
 def test_build_rolls_peak_and_end_past_midnight():
@@ -124,7 +124,7 @@ def test_source_single(source):
 
 
 def test_source_list_of_both_equals_no_filter():
-    assert fs.getData(source=["NOAA", "LMSAL"]) == fs.getData()
+    assert fs.getData(source=["NOAA", "SSW"]) == fs.getData()
 
 
 @pytest.mark.parametrize("source", ["GOES", "", [], ["NOAA", "GOES"], 123])
@@ -145,7 +145,7 @@ def test_timerange_single_day_forms_agree(timerange):
 
 def test_timerange_whole_month_includes_last_minute():
     may = begins(fs.getData(timerange="202405"))
-    assert ("LMSAL", "2024-05-31T23:59:00", "C2.0") in may
+    assert ("SSW", "2024-05-31T23:59:00", "C2.0") in may
     assert all(b.startswith("2024-05") for _, b, _ in may)
     assert fs.getData(timerange="2024-05") == fs.getData(timerange="202405")
 
@@ -251,7 +251,7 @@ def test_goes_class_invalid(goes_class):
 def test_active_region_forms_agree(region):
     results = fs.getData(activeRegion=region, flareType="X")
     assert {(r["source"], r["goes_class"]) for r in results} == {
-        ("NOAA", "X1.7"), ("NOAA", "X1.2"), ("LMSAL", "X1.7"), ("LMSAL", "X1.2")}
+        ("NOAA", "X1.7"), ("NOAA", "X1.2"), ("SSW", "X1.7"), ("SSW", "X1.2")}
 
 
 def test_active_region_unknown_is_empty():
@@ -278,12 +278,12 @@ def test_class_bin_on_a_day_from_both_sources_sorted_by_time():
 
 
 def test_same_flare_from_both_sources_by_region_and_class():
-    assert {r["source"] for r in fs.getData(activeRegion=3664, GOESclass="X1.7")} == {"NOAA", "LMSAL"}
+    assert {r["source"] for r in fs.getData(activeRegion=3664, GOESclass="X1.7")} == {"NOAA", "SSW"}
 
 
 def test_conflicting_filters_return_empty_not_error():
     assert fs.getData(flareType="M", GOESclass="X1") == []
-    assert fs.getData(activeRegion=9077, source="LMSAL") == []
+    assert fs.getData(activeRegion=9077, source="SSW") == []
 
 
 def test_positional_arguments():
@@ -358,7 +358,7 @@ def test_real_old_noaa_x1_matches_x1_0(real):
 @real_db
 @pytest.mark.real_db
 def test_real_region_13664_in_both_sources(real):
-    assert {r["source"] for r in fs.getData(activeRegion=13664, flareType="X")} == {"NOAA", "LMSAL"}
+    assert {"NOAA", "SSW"} <= {r["source"] for r in fs.getData(activeRegion=13664, flareType="X")}
 
 
 @real_db

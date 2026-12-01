@@ -14,7 +14,7 @@ class FlareDatabaseNotFoundError(FlareDatabaseError):
     def __init__(self,path):
         super().__init__(
             f"No flare database found at {path}.\n"
-            f"Build it from local LMSAL/NOAA data with:\n"
+            f"Build it from local SSW/NOAA data with:\n"
             f"    flare-record-build\n"
             f"or point at an existing one with the FLARE_RECORD_DB "
             f"environment variable."

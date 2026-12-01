@@ -1,6 +1,9 @@
 # flare_record
 
-Search LMSAL, NOAA and NCEI solar flare records from one local database.
+Search SSW, NOAA and NCEI solar flare records from one local database.
+
+**SSW** is the SolarSoft Latest Events archive, hosted by the Lockheed Martin Solar and Astrophysics
+Laboratory (LMSAL). **NOAA** is the SWPC daily event reports. **NCEI** is NOAA NCEI's science-quality GOES flare report.
 
 ![How flare_record works: source data is cleaned into one SQLite file, flares.db (shipped with the package, updated on demand), and getData turns your filters into one SQL query on it](docs/how-it-works.svg)
 
@@ -30,6 +33,7 @@ the API running.
 ## Contents
 
 - [Quick start](#quick-start)
+- [Upgrading from an earlier install](#upgrading-from-an-earlier-install)
 - [Trying it in the terminal](#trying-it-in-the-terminal)
 - [Updating the data](#updating-the-data)
 - [Query guide](#query-guide)
@@ -58,7 +62,8 @@ pip install git+https://github.com/thumybanh/flare-record.git@v1.0.0
 Check what you have with `python -c "import flare_record; print(flare_record.__version__)"`.
 Each release ships the snapshot it was built with (v1.0.0: built 2026-11-17, 189,556 flares), so
 quote the release number and the date of your last `flare-record-update` when you report results.
-To follow the newest code instead, leave off `@v1.0.0`.
+To follow the newest code instead, leave off `@v1.0.0`. Installed it before the source was renamed to `SSW`? See
+[Upgrading from an earlier install](#upgrading-from-an-earlier-install).
 
 For development, clone it and install editable instead:
 
@@ -69,7 +74,7 @@ pip install -e flare-record
 
 **2. Query it.** The package ships with a snapshot of the database, so there is nothing
 to build or download. The first query copies it to `~/.flare_record/flares.db`
-(about 30 MB: LMSAL, NOAA and NCEI flares up to mid-November 2026):
+(about 30 MB: SSW, NOAA and NCEI flares up to mid-November 2026):
 
 ```python
 import flare_record as fs
@@ -81,7 +86,7 @@ print(results[0]['goes_class'])  # X2.1
 
 **3. Catch up on newer flares** whenever you like, by typing one command in a
 terminal. It adds what has been published since your database's newest flare, straight
-from LMSAL, NOAA and NCEI to your own computer:
+from SSW, NOAA and NCEI to your own computer:
 
 ```bash
 flare-record-update
@@ -102,7 +107,7 @@ flare-record-build
 ```
 
 ```
-Loading LMSAL events from data/events.json...
+Loading SSW events from data/events.json...
   50565 events
 Loading NOAA flares from data/noaa_data...
   56821 flares
@@ -114,6 +119,34 @@ Wrote 188936 rows to /Users/you/.flare_record/flares.db
 
 It replaces your database each time, including any updates you made, so most people
 never need it.
+
+## Upgrading from an earlier install
+
+The `v1.0.0` release was updated: the source first called `LMSAL` is now called `SSW`. The
+data is the same. Because the version number did not change, `pip` may keep a copy you already
+have, so force the new one:
+
+```bash
+pip install --force-reinstall --no-cache-dir git+https://github.com/thumybanh/flare-record.git@v1.0.0
+```
+
+The first build stays available as the tag `v1.0.0-lmsal`.
+
+- **Typing the old name still works.** `getData(source='LMSAL')`,
+  `update_database('lmsal')` and `flare-record-update --source lmsal` mean `SSW`.
+- **Results use the new name.** Rows come back with `'source': 'SSW'`, and
+  `update_database()` returns its counts under `'SSW'`. Code that compares against
+  `'LMSAL'`, such as `r['source'] == 'LMSAL'` or `results['LMSAL']`, needs `'SSW'`.
+- **Your database is converted for you.** The first query or update after upgrading
+  renames its `LMSAL` rows and prints one line saying how many. It happens in a single
+  transaction (completely or not at all), and no other value changes. If the database
+  holds both names, a flare stored under each is kept once; rows that differ in
+  anything other than a missing position are all kept.
+- **A read-only database** can't be converted. Queries still work and report `SSW`;
+  an update stops and says why.
+- **The first build can't read a converted database under the old name.** If you go back
+  to `v1.0.0-lmsal`, `source='LMSAL'` finds nothing in it. Copy `~/.flare_record/flares.db`
+  somewhere first if you need to switch between versions.
 
 ## Trying it in the terminal
 
@@ -135,10 +168,10 @@ Then at the `>>>` prompt:
 >>> for x in r:
 ...     print(x['source'], x['begin_time'], x['goes_class'], x['active_region'])
 ...
-LMSAL 2024-05-14T02:03:00 X1.7 3664
+SSW 2024-05-14T02:03:00 X1.7 3664
 NOAA 2024-05-14T02:03:00 X1.7 3664
 NCEI 2024-05-14T02:03:00 X1.6 3664
-LMSAL 2024-05-14T12:40:00 X1.2 3664
+SSW 2024-05-14T12:40:00 X1.2 3664
 NOAA 2024-05-14T12:40:00 X1.2 3664
 NCEI 2024-05-14T12:40:00 X1.2 3664
 >>> help(fs.getData)      # every option, in the terminal
@@ -164,13 +197,13 @@ flare-record-update
 ```
 
 ```
-Updating LMSAL...
-  17 LMSAL snapshots since 20261012
+Updating SSW...
+  17 SSW snapshots since 20261012
 Updating NOAA...
 Updating NCEI...
   downloading sci_xrsf-l2-flrpt_geo_s19950103_e20261027_v1-0-1.csv
 
-LMSAL: +113 flares
+SSW: +113 flares
 NOAA: +89 flares
 NCEI: +81957 flares
 ```
@@ -182,13 +215,13 @@ like; a second run right after the first adds nothing.
 
 | Source | What it downloads |
 |---|---|
-| LMSAL | The archive snapshots from a week before your newest LMSAL flare. Flares LMSAL listed more than once are merged into one (see below), and each flare replaces any older version of itself in your database. The week of overlap picks up entries LMSAL corrected after posting. |
+| SSW | The archive snapshots from a week before your newest SSW flare. Flares SSW listed more than once are merged into one (see below), and each flare replaces any older version of itself in your database. The week of overlap picks up entries SSW corrected after posting. |
 | NOAA | NOAA's daily event reports from your newest flare's day to yesterday. The rows of those days are replaced. |
 | NCEI | NCEI's current science-quality report (always one whole file). It is added as source `'NCEI'` and replaces the NCEI rows, unless it has fewer flares or lost region numbers, in which case it is refused. |
 
 ```bash
 flare-record-update --source noaa          # one source
-flare-record-update --source lmsal noaa    # or several
+flare-record-update --source ssw noaa    # or several
 ```
 
 The same from Python:
@@ -196,8 +229,8 @@ The same from Python:
 ```python
 fs.update_database()                  # all three
 fs.update_database('NOAA')            # one
-fs.update_database(['LMSAL', 'NCEI'])
-# {'LMSAL': {'added': 113}, 'NCEI': {'added': 81957}}
+fs.update_database(['SSW', 'NCEI'])
+# {'SSW': {'added': 113}, 'NCEI': {'added': 81957}}
 ```
 
 If one source can't be reached it is left exactly as it was, its error is
@@ -211,31 +244,31 @@ package never replaces your database, so your updates are kept; delete
 `~/.flare_record/flares.db` to start again from the newer snapshot that ships with the
 new version.
 
-### LMSAL duplicates
+### SSW duplicates
 
-LMSAL sometimes lists one flare twice, with start times a few minutes apart, or
+SSW sometimes lists one flare twice, with start times a few minutes apart, or
 corrects a start time and lists the flare again. An update merges those, using
 the same rule as the dashboard: two entries are one flare when they have the
-same GOES class, the same peak time and the same position (LMSAL's derived
+same GOES class, the same peak time and the same position (SSW's derived
 position, ignoring the `( AR )` region number, which only one of the two
 entries often has). If the positions differ they are different flares, even
-with the same class and peak time. The merged flare is LMSAL's latest version of
-the entry, or the earlier start if LMSAL kept listing both.
+with the same class and peak time. The merged flare is SSW's latest version of
+the entry, or the earlier start if SSW kept listing both.
 
-An update stores that position (the `position` column, LMSAL rows only; it isn't
+An update stores that position (the `position` column, SSW rows only; it isn't
 returned by `getData`) and adds the column to databases built by older versions.
 Rows from those older databases have no position, so an update can only match them
 by their start and peak time. Duplicates already in an old database, from before the
-week an update re-reads, stay until you re-read that stretch of LMSAL's archive:
+week an update re-reads, stay until you re-read that stretch of SSW's archive:
 
 ```bash
-flare-record-update --source lmsal --since 20020926   # the whole archive: thousands of pages, slow
-flare-record-update --source lmsal --since 20240101   # or from a date you pick
+flare-record-update --source ssw --since 20020926   # the whole archive: thousands of pages, slow
+flare-record-update --source ssw --since 20240101   # or from a date you pick
 ```
 
-`fs.update_database('LMSAL', since='2024-01-01')` does the same. Or rebuild with
+`fs.update_database('SSW', since='2024-01-01')` does the same. Or rebuild with
 `flare-record-build` from the dashboard's `events.json`, which is already merged;
-building merges duplicates too. One limit: if LMSAL has dropped an old version of
+building merges duplicates too. One limit: if SSW has dropped an old version of
 an entry from every archive page, an old database can't tell it was a duplicate.
 
 ## Query guide
@@ -250,11 +283,11 @@ from the snapshot that ships with the package (built 2026-11-17), shortened with
 fs.getData(source='NOAA', flareType='x')         # 281 flares
 
 # Everything from every source on one day
-fs.getData(timerange='20240514')                  # 24 flares: 11 LMSAL, 6 NOAA, 7 NCEI
+fs.getData(timerange='20240514')                  # 24 flares: 11 SSW, 6 NOAA, 7 NCEI
 
-# Only LMSAL, or two sources named explicitly (leaving source out means every source in the database)
-fs.getData(source='lmsal', timerange='20240514')  # 11 flares
-fs.getData(source=['NOAA', 'LMSAL'], timerange='20240514')  # 17 flares
+# Only SSW, or two sources named explicitly (leaving source out means every source in the database)
+fs.getData(source='ssw', timerange='20240514')  # 11 flares
+fs.getData(source=['NOAA', 'SSW'], timerange='20240514')  # 17 flares
 
 # Every flare in the database
 fs.getData()                                      # 189,556 flares
@@ -272,10 +305,10 @@ fs.getData(timerange=(datetime(2024, 5, 14, 12), datetime(2024, 5, 14, 18)))
 ```
 
 ```
-LMSAL  2024-05-14T12:40:00  X1.2  AR 3664
+SSW    2024-05-14T12:40:00  X1.2  AR 3664
 NOAA   2024-05-14T12:40:00  X1.2  AR 3664
 NCEI   2024-05-14T12:40:00  X1.2  AR 3664
-LMSAL  2024-05-14T15:16:00  C9.7  AR 3664
+SSW    2024-05-14T15:16:00  C9.7  AR 3664
 NOAA   2024-05-14T15:16:00  C9.6  AR 3664
 ...    (12 flares)
 ```
@@ -304,11 +337,11 @@ fs.getData(activeRegion=13664, flareType='x')     # 34 flares
 ```
 
 ```
-LMSAL  2024-05-08T04:37:00  X1.0  AR 3664
+SSW    2024-05-08T04:37:00  X1.0  AR 3664
 NOAA   2024-05-08T04:37:00  X1.0  AR 3664
 NCEI   2024-05-08T04:37:00  X1.0  AR 3664
 NCEI   2024-05-08T21:07:00  X1.0  AR 3664
-LMSAL  2024-05-08T21:08:00  X1.0  AR 3664
+SSW    2024-05-08T21:08:00  X1.0  AR 3664
 NOAA   2024-05-08T21:08:00  X1.0  AR 3664
 ...
 ```
@@ -343,7 +376,7 @@ Counter(r['goes_class'][0] for r in may)
 
 # By source
 Counter(r['source'] for r in fs.getData(flareType='x', timerange='2024'))
-# {'LMSAL': 51, 'NOAA': 54, 'NCEI': 52}
+# {'SSW': 51, 'NOAA': 54, 'NCEI': 52}
 
 # By year
 x_flares = fs.getData(source='NOAA', flareType='x', timerange=('2020', '2025'))
@@ -363,7 +396,7 @@ def strength(r):
     return 'ABCMX'.index(r['goes_class'][0]), float(r['goes_class'][1:] or 0)
 
 max(fs.getData(activeRegion=3664), key=strength)
-# {'source': 'LMSAL', 'begin_time': '2024-05-14T16:46:00', ..., 'goes_class': 'X8.7', 'active_region': 3664}
+# {'source': 'SSW', 'begin_time': '2024-05-14T16:46:00', ..., 'goes_class': 'X8.7', 'active_region': 3664}
 ```
 
 ### Combine several families
@@ -393,7 +426,7 @@ duration_minutes(flare)    # 16.0
 
 ### Compare the catalogs side by side
 
-Group rows by begin time to see where LMSAL, NOAA and NCEI agree:
+Group rows by begin time to see where SSW, NOAA and NCEI agree:
 
 ```python
 from collections import defaultdict
@@ -407,10 +440,10 @@ for start, classes in by_start.items():
 ```
 
 ```
-2024-05-03T02:11:00 {'LMSAL': 'X1.7', 'NOAA': 'X1.6', 'NCEI': 'X1.6'}
-2024-05-05T05:47:00 {'LMSAL': 'X1.3', 'NOAA': 'X1.3', 'NCEI': 'X1.3'}
-2024-05-05T11:41:00 {'LMSAL': 'X1.3', 'NOAA': 'X1.2', 'NCEI': 'X1.2'}
-2024-05-06T05:38:00 {'LMSAL': 'X4.5', 'NOAA': 'X4.5', 'NCEI': 'X4.4'}
+2024-05-03T02:11:00 {'SSW': 'X1.7', 'NOAA': 'X1.6', 'NCEI': 'X1.6'}
+2024-05-05T05:47:00 {'SSW': 'X1.3', 'NOAA': 'X1.3', 'NCEI': 'X1.3'}
+2024-05-05T11:41:00 {'SSW': 'X1.3', 'NOAA': 'X1.2', 'NCEI': 'X1.2'}
+2024-05-06T05:38:00 {'SSW': 'X4.5', 'NOAA': 'X4.5', 'NCEI': 'X4.4'}
 ...
 ```
 
@@ -421,7 +454,7 @@ for start, classes in by_start.items():
 
 This pairs flares only when the sources give the *exact same* begin
 time. They sometimes differ by a minute or more (NCEI began one X1.0 on
-2024-05-08 at 21:07, a minute before LMSAL and NOAA), so a flare that shows
+2024-05-08 at 21:07, a minute before SSW and NOAA), so a flare that shows
 up under one source only may still be in the others with a slightly
 different time.
 
@@ -439,7 +472,7 @@ with open('x_flares_2024.csv', 'w', newline='') as f:
 
 ```
 source,begin_time,peak_time,end_time,goes_class,active_region
-LMSAL,2024-02-09T12:53:00,2024-02-09T13:14:00,2024-02-09T13:31:00,X3.4,3575
+SSW,2024-02-09T12:53:00,2024-02-09T13:14:00,2024-02-09T13:31:00,X3.4,3575
 NOAA,2024-02-09T12:53:00,2024-02-09T13:14:00,2024-02-09T13:32:00,X3.3,3575
 ...
 ```
@@ -462,7 +495,7 @@ df.to_csv('x_flares_2024.csv', index=False)
 
 | Parameter | What it filters | Examples |
 |---|---|---|
-| `source` | Which catalog | `'NOAA'`, `'LMSAL'`, `'NCEI'` (after an [update](#updating-the-data)), `['NOAA', 'LMSAL']` (a list, tuple or set) |
+| `source` | Which catalog | `'NOAA'`, `'SSW'`, `'NCEI'` (after an [update](#updating-the-data)), `['NOAA', 'SSW']` (a list, tuple or set) |
 | `timerange` | When the flare began | `'2024'`, `'202405'`, `'20240514'`, `'2024-05-14'`, `('20240501', '20240531')` |
 | `flareType` | Class family | `'a'`, `'b'`, `'c'`, `'m'`, `'x'` (or uppercase) |
 | `GOESclass` | Family, class bin, or exact class | `'X'`, `'X1'`, `'X1.0'`, `'C1.23'` |
@@ -523,7 +556,7 @@ A list of dicts, sorted by `begin_time`:
 
 ```python
 {
-    'source': 'LMSAL',                   # 'LMSAL' or 'NOAA'
+    'source': 'SSW',                   # 'SSW', 'NOAA' or 'NCEI'
     'begin_time': '2015-08-05T21:26:00',  # UTC
     'peak_time': '2015-08-05T21:29:00',   # UTC, or None
     'end_time': '2015-08-05T21:29:00',    # UTC, or None
@@ -538,7 +571,7 @@ or end time falls after midnight, it's already on the next day's date.
 
 The same flare usually appears twice, once per source. The sources can
 differ slightly on class or times (on 2024-05-10 at 06:27, NOAA says X3.9
-and LMSAL says X4.0), so each row is kept as its source reported it.
+and SSW says X4.0), so each row is kept as its source reported it.
 
 ## API reference
 
@@ -567,7 +600,7 @@ or broken.
 
 ### `build_database(events_json_path, noaa_data_dir, output_path=None, ncei_csv_path=None)`
 
-Python version of `flare-record-build`. Reads the LMSAL `events.json` and
+Python version of `flare-record-build`. Reads the SSW `events.json` and
 the folder of NOAA `YYYYMMDDevents.txt` files, writes a fresh database, and
 returns its path. Any database already at that path is deleted first.
 `ncei_csv_path` (optional) adds the flares of an NCEI science-quality report as source `'NCEI'`.
@@ -606,11 +639,11 @@ database.
 ### `update_database(sources=None, output_path=None, since=None)`
 
 Python version of `flare-record-update`; see
-[Updating the data](#updating-the-data). `sources` is `'LMSAL'`, `'NOAA'`,
+[Updating the data](#updating-the-data). `sources` is `'SSW'`, `'NOAA'`,
 `'NCEI'` or a list of them (case doesn't matter); leave it out for all three.
-`since` (a date such as `'20240514'` or `'2024-05-14'`) makes the LMSAL update
+`since` (a date such as `'20240514'` or `'2024-05-14'`) makes the SSW update
 re-read its archive from that date; it raises `ValueError` if `sources` doesn't
-include LMSAL. Returns `{source: {'added': n}}`, or `{source: {'error': message}}` for a
+include SSW. Returns `{source: {'added': n}}`, or `{source: {'error': message}}` for a
 source that failed, where `n` is the net change in that source's rows.
 Raises `ValueError` for an unknown source and `FlareDatabaseError` if the
 database is missing or broken.
@@ -626,14 +659,14 @@ report, its flares are added too.
 ### `flare-record-update`
 
 Terminal command that calls `update_database()`; `--source` limits it to the
-sources named, and `--since YYYYMMDD` re-reads LMSAL's archive from a date. See [Updating the data](#updating-the-data).
+sources named, and `--since YYYYMMDD` re-reads SSW's archive from a date. See [Updating the data](#updating-the-data).
 
 ## How it works
 
 ```
  snapshot inside the package ──copied on first use──┐
                                                     ├──> ~/.flare_record/flares.db ──> getData(...) ──> list of dicts
- LMSAL, NOAA, NCEI ──> flare-record-update ─────────┘    SQLite, one table             filter with SQL
+ SSW, NOAA, NCEI ──> flare-record-update ─────────┘    SQLite, one table             filter with SQL
    (new flares only, when you type it)                                                  (every query)
 ```
 
@@ -645,7 +678,7 @@ The snapshot is built by the steps below, from the dashboard's data
 
 **Build step** (`flare-record-build`, code in `flare_record/setup.py`; this is how the shipped snapshot is made):
 
-1. Reads every LMSAL event from `data/events.json` and every `XRA` (X-ray
+1. Reads every SSW event from `data/events.json` and every `XRA` (X-ray
    flare) line from the `data/noaa_data/YYYYMMDDevents.txt` files. Other
    files in that folder are ignored.
 2. Cleans each row:
@@ -683,7 +716,7 @@ flare-record/
 │   ├── query.py             getData() and filter checks
 │   ├── setup.py             build_database(), download_database(), flare-record-build
 │   ├── update.py            update_database(), flare-record-update
-│   ├── dedupe.py            merges LMSAL entries that list one flare twice
+│   ├── dedupe.py            merges SSW entries that list one flare twice
 │   ├── db.py                finds and validates the database file; copies the shipped snapshot
 │   ├── exceptions.py        FlareDatabaseNotFoundError, FlareDatabaseInvalidError
 │   └── data/flares.db       the snapshot that ships with the package
@@ -694,7 +727,7 @@ flare-record/
 
 The snapshot that ships with the package, built on 2026-11-17:
 
-| | LMSAL | NOAA | NCEI |
+| | SSW | NOAA | NCEI |
 |---|---|---|---|
 | Rows | 50,579 | 56,804 | 82,173 |
 | First flare | 2002-09-26 | 1996-07-31 | 1995-01-03 |
@@ -717,7 +750,7 @@ Things that can look surprising:
   both stay, kept as NOAA published them. In the October 2026 data that is 21
   flares out of about 56,500 (0.04%) that share a class and peak time and
   whose regions agree or are missing on one line.
-- **Lowercase LMSAL classes.** LMSAL wrote some 2006–2009 A-class flares
+- **Lowercase SSW classes.** SSW wrote some 2006–2009 A-class flares
   in lowercase (`a3.7`). They're included as `A3.7`.
 
 ## Configuration
@@ -798,7 +831,7 @@ getData(timerange=('20240515', '20240501'))
 getData(GOESclass='Z9')
     ValueError: GOESclass must look like 'X', 'X1' or 'X1.5', got 'Z9'
 getData(source='GOES')
-    ValueError: source must be one of ['LMSAL', 'NOAA'] or a list of them, got 'GOES'
+    ValueError: source must be one of ['NCEI', 'NOAA', 'SSW'] or a list of them, got 'GOES'
 getData(activeRegion='abc')
     ValueError: activeRegion must be a region number like 13664 or 'AR3664', got 'abc'
 getData(flareType='z')
@@ -822,7 +855,7 @@ pytest
 105 passed in 0.29s
 ```
 
-Most tests build a small throwaway database from made-up LMSAL and NOAA
+Most tests build a small throwaway database from made-up SSW and NOAA
 files in the real formats, so they also test the build step. Three tests
 check known flares in your real database and are skipped if
 `~/.flare_record/flares.db` doesn't exist.

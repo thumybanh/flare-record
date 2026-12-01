@@ -5,9 +5,9 @@ The installed package is a snapshot, so this lets a user catch up on their own. 
 at what the database already holds: each source is asked for flares newer than the newest one
 it has, never for its whole history again.
 
-    LMSAL  scrapes the archive snapshots dated from a week before its newest flare, merges the
-           flares LMSAL listed more than one time (see dedupe.py), and adds them, replacing any
-           version of the same flare the database already holds (LMSAL sometimes corrects an
+    SSW  scrapes the archive snapshots dated from a week before its newest flare, merges the
+           flares SSW listed more than one time (see dedupe.py), and adds them, replacing any
+           version of the same flare the database already holds (SSW sometimes corrects an
            entry, hence the week of overlap).
     NOAA   downloads the daily event reports from the newest flare's day to yesterday and
            replaces the rows of those days.
@@ -28,16 +28,16 @@ import tempfile
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from .db import get_db_path, install_bundled_database, validate_database
+from .db import canonical_source, get_db_path, install_bundled_database, migrate_source_names, validate_database
 from .dedupe import merge_duplicates
 from .exceptions import FlareDatabaseError
-from .setup import _lmsal_rows, _load_ncei_flares, _load_noaa_flares
+from .setup import _ssw_rows, _load_ncei_flares, _load_noaa_flares
 
-SOURCES = ("LMSAL", "NOAA", "NCEI")
+SOURCES = ("SSW", "NOAA", "NCEI")
 
-LMSAL_BASE_URL = "https://www.lmsal.com/solarsoft"
-LMSAL_INDEX_URL = "https://www.lmsal.com/solarsoft/latest_events_archive.html"
-LMSAL_OVERLAP_DAYS = 7
+SSW_BASE_URL = "https://www.lmsal.com/solarsoft"
+SSW_INDEX_URL = "https://www.lmsal.com/solarsoft/latest_events_archive.html"
+SSW_OVERLAP_DAYS = 7
 
 NOAA_FTP_HOST = "ftp.swpc.noaa.gov"
 NOAA_FTP_DIR = "pub/indices/events"    # one file per day, only the recent ones
@@ -73,9 +73,9 @@ def _need_rows(source, newest):
             f"Rebuild it with flare-record-build, then update.")
 
 
-# ---- LMSAL -------------------------------------------------------------------------------
+# ---- SSW -------------------------------------------------------------------------------
 
-def _parse_lmsal_snapshot(html):
+def _parse_ssw_snapshot(html):
     """The events of one archive snapshot, shaped like events.json entries; None if the page has no event table."""
     from bs4 import BeautifulSoup
     soup = BeautifulSoup(html, "html.parser")
@@ -104,20 +104,20 @@ def _parse_lmsal_snapshot(html):
     return events
 
 
-def _fetch_lmsal(cutoff):
+def _fetch_ssw(cutoff):
     """Every event in the archive snapshots dated on or after cutoff (YYYYMMDD)."""
     import httpx
     from bs4 import BeautifulSoup
 
-    index = httpx.get(LMSAL_INDEX_URL, timeout=30, follow_redirects=True)
+    index = httpx.get(SSW_INDEX_URL, timeout=30, follow_redirects=True)
     index.raise_for_status()
     urls = []
     for a in BeautifulSoup(index.text, "html.parser").find_all("a"):
         href = a.get("href")
         if href and "last_events_" in href and href.split("last_events_")[1][:8] >= cutoff:
-            urls.append(LMSAL_BASE_URL + "/" + href)
+            urls.append(SSW_BASE_URL + "/" + href)
 
-    print(f"  {len(urls)} LMSAL snapshots since {cutoff}")
+    print(f"  {len(urls)} SSW snapshots since {cutoff}")
     events, failed = {}, 0
     for n, url in enumerate(urls, 1):
         if n % 50 == 0:
@@ -128,11 +128,11 @@ def _fetch_lmsal(cutoff):
         except Exception:
             failed += 1
             continue
-        for event in _parse_lmsal_snapshot(response.text) or []:
-            # the snapshots that list an entry are how the merge tells LMSAL's latest version from an older one
+        for event in _parse_ssw_snapshot(response.text) or []:
+            # the snapshots that list an entry are how the merge tells SSW's latest version from an older one
             events.setdefault(event["event_id"], dict(event, seen_in_dates=[]))["seen_in_dates"].append(url)
     if urls and failed == len(urls):
-        raise FlareDatabaseError("none of the LMSAL snapshots could be downloaded")
+        raise FlareDatabaseError("none of the SSW snapshots could be downloaded")
     if failed:
         print(f"  {failed} snapshots could not be downloaded; they are retried on the next update")
     return list(events.values())
@@ -145,15 +145,15 @@ def _begin(text):
         return None
 
 
-def _update_lmsal(conn, since=None):
-    newest = _newest(conn, "LMSAL")
-    _need_rows("LMSAL", newest)
-    cutoff = since or newest - timedelta(days=LMSAL_OVERLAP_DAYS)
+def _update_ssw(conn, since=None):
+    newest = _newest(conn, "SSW")
+    _need_rows("SSW", newest)
+    cutoff = since or newest - timedelta(days=SSW_OVERLAP_DAYS)
 
-    # each flare once, with every start time LMSAL gave it
+    # each flare once, with every start time SSW gave it
     flares = []
-    for event in merge_duplicates(_fetch_lmsal(cutoff.strftime("%Y%m%d"))):
-        for row in _lmsal_rows([event]):
+    for event in merge_duplicates(_fetch_ssw(cutoff.strftime("%Y%m%d"))):
+        for row in _ssw_rows([event]):
             starts = {row["begin_time"]} | {_begin(m["event_start"]) for m in event.get("merged_from") or []}
             flares.append((row, starts - {None}))
     if not flares:
@@ -164,15 +164,15 @@ def _update_lmsal(conn, since=None):
     by_key, by_begin = {}, {}
     for held in conn.execute(
             "SELECT rowid, begin_time, peak_time, end_time, goes_class, goes_magnitude, active_region, position "
-            "FROM flares WHERE source = 'LMSAL' AND begin_time >= ?", (low,)):
+            "FROM flares WHERE source = 'SSW' AND begin_time >= ?", (low,)):
         _, begin, peak, _, goes_class, _, _, position = held
         by_key.setdefault((goes_class, peak, position), []).append(held)
         by_begin.setdefault(begin, []).append(held)
 
     delete, insert = set(), []
     for row, starts in flares:
-        # the same flare: same class, peak and position; or one of the start times LMSAL gave it with
-        # the same position (an entry LMSAL revised in place, say a corrected class or region). Rows
+        # the same flare: same class, peak and position; or one of the start times SSW gave it with
+        # the same position (an entry SSW revised in place, say a corrected class or region). Rows
         # stored before positions were kept have none, so they need the same peak time instead.
         held = list(by_key.get((row["goes_class"], row["peak_time"], row["position"]), [])) if row["peak_time"] else []
         for begin in starts:
@@ -339,7 +339,7 @@ def _check_sources(sources):
     if sources is None:
         return list(SOURCES)
     names = [sources] if isinstance(sources, str) else list(sources) if isinstance(sources, (list, tuple, set)) else []
-    cleaned = [s.strip().upper() if isinstance(s, str) else s for s in names]
+    cleaned = [canonical_source(s) if isinstance(s, str) else s for s in names]
     if not cleaned or any(s not in SOURCES for s in cleaned):
         raise ValueError(f"sources must be some of {list(SOURCES)}, got {sources!r}")
     return list(dict.fromkeys(cleaned))
@@ -348,10 +348,11 @@ def _check_sources(sources):
 def update_database(sources=None, output_path=None, since=None):
     """Adds the flares published since the database was last updated.
 
-    sources: "LMSAL", "NOAA", "NCEI" or a list of them; omit for all three.
+    sources: "SSW", "NOAA", "NCEI" or a list of them; omit for all three. "LMSAL", the name
+             SSW had in earlier builds, is still accepted; the result is keyed "SSW".
     output_path: the database to update (defaults to the one getData() reads).
-    since: LMSAL only: re-read its archive from this date ("20240514", "2024-05-14" or a date)
-           instead of from a week before the newest flare. Merges the duplicates LMSAL listed
+    since: SSW only: re-read its archive from this date ("20240514", "2024-05-14" or a date)
+           instead of from a week before the newest flare. Merges the duplicates SSW listed
            from then on, including in databases built before positions were stored.
 
     Returns {source: {"added": n}} or {source: {"error": message}}; "added" is the net change
@@ -361,13 +362,19 @@ def update_database(sources=None, output_path=None, since=None):
     """
     names = _check_sources(sources)
     since = _parse_since(since)
-    if since is not None and "LMSAL" not in names:
-        raise ValueError("since only applies to LMSAL")
+    if since is not None and "SSW" not in names:
+        raise ValueError("since only applies to SSW")
     path = Path(output_path) if output_path else get_db_path()
     install_bundled_database(path)
     validate_database(path)
+    try:
+        migrate_source_names(path)   # a database from an earlier build must say SSW before there is anything to continue from
+    except sqlite3.OperationalError as e:
+        raise FlareDatabaseError(
+            f"The database at {path} still uses the old name LMSAL and couldn't be converted ({e}). "
+            f"Check that the file is writable and not open elsewhere; nothing was changed.") from e
 
-    updaters = {"LMSAL": lambda conn: _update_lmsal(conn, since), "NOAA": _update_noaa, "NCEI": _update_ncei}
+    updaters = {"SSW": lambda conn: _update_ssw(conn, since), "NOAA": _update_noaa, "NCEI": _update_ncei}
     results = {}
     conn = sqlite3.connect(str(path))
     try:
@@ -390,11 +397,11 @@ def _update_cli(argv=None):
     # Entry point for the `flare-record-update` command.
     parser = argparse.ArgumentParser(
         prog="flare-record-update",
-        description="Bring your flare database up to date from LMSAL, NOAA and NCEI.")
-    parser.add_argument("--source", nargs="+", metavar="SOURCE", type=str.upper, choices=SOURCES,
-                        help="which sources to update (default: all): lmsal noaa ncei")
+        description="Bring your flare database up to date from SSW, NOAA and NCEI.")
+    parser.add_argument("--source", nargs="+", metavar="SOURCE", type=canonical_source, choices=SOURCES,
+                        help="which sources to update (default: all): ssw noaa ncei (lmsal still means ssw)")
     parser.add_argument("--since", metavar="YYYYMMDD",
-                        help="re-read LMSAL's archive from this date, to merge its duplicates from then on")
+                        help="re-read SSW's archive from this date, to merge its duplicates from then on")
     args = parser.parse_args(argv)
 
     try:

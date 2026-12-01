@@ -1,16 +1,16 @@
 """
-dedupe.py — merges LMSAL entries that are the same flare listed more than once.
+dedupe.py — merges SSW entries that are the same flare listed more than once.
 
-Same rule as the solar-events-dashboard. LMSAL builds an event's ID from its start time, so when it
+Same rule as the solar-events-dashboard. SSW builds an event's ID from its start time, so when it
 lists one flare twice with start times a few minutes apart (or corrects the start and lists it
 again), the flare gets two IDs. Two entries are the same flare when they have the same GOES class,
 the same peak time and the same position; the "( AR )" part of the position is ignored, since one
 entry often has the region number and the other doesn't. Entries whose positions differ are
 different flares, even if class and peak time agree.
 
-The merged record is LMSAL's latest version (the entry still on its most recent snapshot); if LMSAL
+The merged record is SSW's latest version (the entry still on its most recent snapshot); if SSW
 kept listing both to the end, the earlier start. The other entries are kept inside it under
-merged_from, so a caller can still see every start time LMSAL gave.
+merged_from, so a caller can still see every start time SSW gave.
 """
 
 import copy
@@ -45,7 +45,7 @@ def _has_ar(position):
 
 
 def _last_listed(event):
-    """The newest LMSAL snapshot ('YYYYMMDD_HHMM') that listed this entry."""
+    """The newest SSW snapshot ('YYYYMMDD_HHMM') that listed this entry."""
     stamps = [m.group(1) for u in event.get('seen_in_dates') or [] for m in [re.search(r'last_events_(\d{8}_\d{4})', u)] if m]
     return max(stamps, default='')
 

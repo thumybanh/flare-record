@@ -17,8 +17,8 @@ def test_pair_listed_together_keeps_the_earlier_start_and_the_ar_number():
     assert [m['event_id'] for m in out[0]['merged_from']] == ['gev_2121']
 
 
-def test_replaced_entry_keeps_lmsal_latest_version():
-    # LMSAL listed 0104 until 04-12, then only 0146 from 04-13: 0146 is its correction
+def test_replaced_entry_keeps_ssw_latest_version():
+    # SSW listed 0104 until 04-12, then only 0146 from 04-13: 0146 is its correction
     out = merge_duplicates([
         E('gev_0104', '2020/04/07 01:04:00', '02:21:00', '01:59:00', 'B1.0', 'N05W10', ['20200407_1202', '20200412_1202']),
         E('gev_0146', '2020/04/07 01:46:00', '02:26:00', '01:59:00', 'B1.0', 'N05W10', ['20200413_1202'])])

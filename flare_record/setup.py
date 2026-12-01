@@ -1,5 +1,5 @@
 """
-setup.py — builds flares.db from your LMSAL and NOAA source files.
+setup.py — builds flares.db from your SSW and NOAA source files.
  
 This is the "download the db" step, adapted to what actually exists
 right now: the raw data lives in your solar-events-dashboard repo
@@ -20,7 +20,7 @@ from pathlib import Path
 from .db import DEFAULT_DB_PATH, get_db_path
 from .dedupe import merge_duplicates, position_without_ar
 
-# Older NOAA reports write classes as "X1", "C1.23", "C6,2" or a bare "C"; newer ones and LMSAL use "X1.0".
+# Older NOAA reports write classes as "X1", "C1.23", "C6,2" or a bare "C"; newer ones and SSW use "X1.0".
 CLASS_RE = re.compile(r"([ABCMX])(\d+(?:[.,]\d+)?)?")
 
 def _parse_class(text):
@@ -89,12 +89,12 @@ def _time_after(begin_dt, hms_string):
     return combined + timedelta(days=1) if combined < begin_dt else combined
  
 
-def _load_lmsal_events(events_json_path):
-    # an events.json that still lists one flare twice (LMSAL's duplicates) is merged first; one that is already merged is unchanged
-    return _lmsal_rows(merge_duplicates(json.load(open(events_json_path))))
+def _load_ssw_events(events_json_path):
+    # an events.json that still lists one flare twice (SSW's duplicates) is merged first; one that is already merged is unchanged
+    return _ssw_rows(merge_duplicates(json.load(open(events_json_path))))
 
-def _lmsal_rows(raw_events):
-    # raw_events: dicts shaped like LMSAL's events.json entries (also what update_database() scrapes)
+def _ssw_rows(raw_events):
+    # raw_events: dicts shaped like SSW's events.json entries (also what update_database() scrapes)
     events = []
     for ev in raw_events:
         parsed_class = _parse_class(ev.get("event_GOES") or "")
@@ -110,12 +110,12 @@ def _lmsal_rows(raw_events):
         region_match = re.search(r"\(\s*(\d+)\s*\)", ev.get("event_position") or "")
         active_region = int(region_match.group(1)) % 10000 if region_match else None
         events.append({
-            "source": "LMSAL", "begin_time": begin_dt.isoformat(),
+            "source": "SSW", "begin_time": begin_dt.isoformat(),
             "peak_time": peak_dt.isoformat() if peak_dt else None,
             "end_time": end_dt.isoformat() if end_dt else None,
             "goes_class": goes_class, "goes_magnitude": goes_magnitude,
             "active_region": active_region,
-            # LMSAL's derived position without the "( AR )" part; what tells two same-class, same-peak flares apart
+            # SSW's derived position without the "( AR )" part; what tells two same-class, same-peak flares apart
             "position": position_without_ar(ev.get("event_position")) or None,
         })
     return events
@@ -153,7 +153,7 @@ def _iso_or_none(text):
 def build_database(events_json_path, noaa_data_dir, output_path=None, ncei_csv_path=None):
     """Builds flares.db from local source files.
 
-    events_json_path: path to LMSAL's events.json
+    events_json_path: path to SSW's events.json
     noaa_data_dir: path to the folder of noaa_data/*.txt files
     output_path: where to write the database (defaults to the standard
                  location get_db_path() looks for)
@@ -192,9 +192,9 @@ def build_database(events_json_path, noaa_data_dir, output_path=None, ncei_csv_p
     conn.execute("CREATE INDEX idx_region ON flares(active_region)")
 
 
-    print(f"Loading LMSAL events from {events_json_path}...")
-    lmsal_rows = _load_lmsal_events(events_json_path)
-    print(f"  {len(lmsal_rows)} events")
+    print(f"Loading SSW events from {events_json_path}...")
+    ssw_rows = _load_ssw_events(events_json_path)
+    print(f"  {len(ssw_rows)} events")
  
     print(f"Loading NOAA flares from {noaa_data_dir}...")
     noaa_rows = _load_noaa_flares(noaa_data_dir)
@@ -210,7 +210,7 @@ def build_database(events_json_path, noaa_data_dir, output_path=None, ncei_csv_p
     all_rows = list(dict.fromkeys(
         (r["source"], r["begin_time"], r["peak_time"], r["end_time"],
          r["goes_class"], r["goes_class"][0], r["goes_magnitude"], r["active_region"], r.get("position"))
-        for r in lmsal_rows + noaa_rows + ncei_rows
+        for r in ssw_rows + noaa_rows + ncei_rows
     ))
     conn.executemany(
         "INSERT INTO flares (source, begin_time, peak_time, end_time, "
