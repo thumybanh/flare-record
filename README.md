@@ -69,8 +69,10 @@ For development, clone it and install editable instead:
 
 ```bash
 git clone https://github.com/thumybanh/flare-record
-pip install -e flare-record
+pip install -e "flare-record[test]"
 ```
+
+The source is in `src/flare_record/` (the standard `src` layout); you still `import flare_record`.
 
 **2. Query it.** The package ships with a snapshot of the database, so there is nothing
 to build or download. The first query copies it to `~/.flare_record/flares.db`
@@ -761,7 +763,7 @@ The snapshot is built by the steps below, from the dashboard's data
 (`data/events.json`, `data/noaa_data/*.txt`, `data/goes_sciquality/`), and
 `flare-record-build` runs them again if you want a database from source data.
 
-**Build step** (`flare-record-build`, code in `flare_record/setup.py`; this is how the shipped snapshot is made):
+**Build step** (`flare-record-build`, code in `src/flare_record/setup.py`; this is how the shipped snapshot is made):
 
 1. Reads every SSW event from `data/events.json` and every `XRA` (X-ray
    flare) line from the `data/noaa_data/YYYYMMDDevents.txt` files. Other
@@ -781,12 +783,12 @@ The snapshot is built by the steps below, from the dashboard's data
 4. Writes everything to a fresh SQLite file with one `flares` table and
    indexes on source, begin time, class, family and region.
 
-**Query step** (`getData`, code in `flare_record/query.py`):
+**Query step** (`getData`, code in `src/flare_record/query.py`):
 
 1. Checks each filter and turns it into a SQL condition, e.g.
    `GOESclass='X1'` becomes `goes_family = 'X' AND goes_magnitude >= 1 AND goes_magnitude < 2`.
 2. Checks that the database file exists and has the right table and
-   columns (`flare_record/db.py`).
+   columns (`src/flare_record/db.py`).
 3. Runs one query with all conditions joined by AND and returns the rows as
    dicts. Values are passed as SQL parameters, never pasted into the query.
 
@@ -796,17 +798,20 @@ The snapshot is built by the steps below, from the dashboard's data
 flare-record/
 ├── pyproject.toml
 ├── README.md
-├── flare_record/
-│   ├── __init__.py          what `import flare_record` exposes
-│   ├── query.py             getData() and filter checks
-│   ├── setup.py             build_database(), download_database(), flare-record-build
-│   ├── update.py            update_database(), flare-record-update
-│   ├── metadata.py          get_database_info(); the metadata table and the dataset identifier
-│   ├── dedupe.py            merges SSW entries that list one flare twice
-│   ├── db.py                finds and validates the database file; copies the shipped snapshot
-│   ├── exceptions.py        FlareDatabaseNotFoundError, FlareDatabaseInvalidError
-│   └── data/flares.db       the snapshot that ships with the package
-└── tests/                   test_query.py, test_update.py, test_dedupe.py, test_bundled.py, test_database_info.py
+├── LICENSE.txt
+├── src/
+│   └── flare_record/        the package (what `import flare_record` loads)
+│       ├── __init__.py          what `import flare_record` exposes
+│       ├── query.py             getData() and filter checks
+│       ├── setup.py             build_database(), download_database(), flare-record-build
+│       ├── update.py            update_database(), flare-record-update
+│       ├── metadata.py          get_database_info(); the metadata table and the dataset identifier
+│       ├── dedupe.py            merges SSW entries that list one flare twice
+│       ├── db.py                finds and validates the database file; copies the shipped snapshot
+│       ├── exceptions.py        FlareDatabaseNotFoundError, FlareDatabaseInvalidError
+│       └── data/flares.db       the snapshot that ships with the package
+├── tests/                   test_query.py, test_update.py, test_dedupe.py, test_bundled.py, test_database_info.py, test_rename.py
+└── docs/how-it-works.svg    the diagram at the top
 ```
 
 ## Notes on the data
@@ -945,3 +950,12 @@ Most tests build a small throwaway database from made-up SSW and NOAA
 files in the real formats, so they also test the build step. Three tests
 check known flares in your real database and are skipped if
 `~/.flare_record/flares.db` doesn't exist.
+
+## License
+
+Flare Record is distributed under the MIT License.
+See [LICENSE.txt](LICENSE.txt) for details.
+
+Solar flare records obtained from SSW, NOAA/SWPC
+and NOAA/NCEI remain subject to their respective
+providers' terms and attribution requirements.
