@@ -945,3 +945,12 @@ Most tests build a small throwaway database from made-up SSW and NOAA
 files in the real formats, so they also test the build step. Three tests
 check known flares in your real database and are skipped if
 `~/.flare_record/flares.db` doesn't exist.
+
+## License
+
+Flare Record is distributed under the MIT License.
+See [LICENSE.txt](LICENSE.txt) for details.
+
+Solar flare records obtained from SSW, NOAA/SWPC
+and NOAA/NCEI remain subject to their respective
+providers' terms and attribution requirements.
