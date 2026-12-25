@@ -20,9 +20,10 @@ fs.getData(GOESclass='X1', timerange='20240514', source='NOAA')
   'end_time': '2024-05-14T13:05:00', 'goes_class': 'X1.2', 'active_region': 3664}]
 ```
 
-No network access is needed once the database is built. Every `getData()`
-call reads a local SQLite file, so queries are fast: all 106,651 rows come
-back in about 0.1 s, and a filtered query in a few milliseconds.
+No network access is required to query the local database.
+The bundled SQLite snapshot contains 189,556 records across
+SSW, NOAA and NCEI. Indexed queries allow researchers to
+retrieve records directly from their local environment.
 
 This package is separate from the
 [`solar-events-dashboard`](https://github.com/thumybanh/solar-events-dashboard)
