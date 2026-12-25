@@ -9,12 +9,18 @@ it has, never for its whole history again.
            flares SSW listed more than one time (see dedupe.py), and adds them, replacing any
            version of the same flare the database already holds (SSW sometimes corrects an
            entry, hence the week of overlap).
-    NOAA   downloads the daily event reports from the newest flare's day to yesterday and
-           replaces the rows of those days.
+    NOAA   downloads the daily event reports from two weeks before the newest flare's day to
+           yesterday and replaces the rows of the days it got (a day whose report is not
+           available keeps its rows). A report missing while a later one arrived is a gap: the
+           update is partial and is reported as such.
     NCEI   downloads the current science-quality report (one file, republished whole) and
            replaces its rows, unless it looks incomplete.
 
 A failure in one source leaves that source untouched and does not stop the others.
+
+An update that could only fetch part of what it asked for (NOAA stopped partway, some SSW snapshots
+missing) keeps the flares it did get, says so (a printed line and a UserWarning; the result keeps its usual
+shape) and does not move that source's last_updated (see metadata.py): the next update retries the rest.
 """
 
 import argparse
@@ -25,12 +31,14 @@ import re
 import sqlite3
 import tarfile
 import tempfile
+import warnings
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from .db import canonical_source, get_db_path, install_bundled_database, migrate_source_names, validate_database
 from .dedupe import merge_duplicates
 from .exceptions import FlareDatabaseError
+from . import metadata
 from .setup import _ssw_rows, _load_ncei_flares, _load_noaa_flares
 
 SOURCES = ("SSW", "NOAA", "NCEI")
@@ -42,6 +50,12 @@ SSW_OVERLAP_DAYS = 7
 NOAA_FTP_HOST = "ftp.swpc.noaa.gov"
 NOAA_FTP_DIR = "pub/indices/events"    # one file per day, only the recent ones
 NOAA_WAREHOUSE_DIR = "pub/warehouse"   # <year>/<year>_events.tar.gz for older days
+# An update re-reads this many days before the newest NOAA flare. It is our choice, not NOAA's advice: it
+# lets a report that was unavailable at the last update (and is followed by later ones) be picked up
+# afterwards, and takes in corrections to reports already read. SWPC itself regenerates the previous three
+# days daily (https://www.swpc.noaa.gov/products/solar-and-geophysical-event-reports). A gap older than
+# this is not retried: rebuild the database or recover those days by hand.
+NOAA_OVERLAP_DAYS = 14
 
 NCEI_LISTING_URL = ("https://data.ngdc.noaa.gov/platforms/solar-space-observing-satellites/goes/multi/"
                     "l2/data/xrsf-l2-flrpt_science/csv/")
@@ -64,6 +78,11 @@ def _insert(conn, rows):
         "INSERT INTO flares (source, begin_time, peak_time, end_time, "
         "goes_class, goes_family, goes_magnitude, active_region, position) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [_row_tuple(r) for r in rows])
+
+
+class _Fetched(list):
+    """What _fetch_ssw returns: the events, and how many snapshots it could not download."""
+    failed = 0
 
 
 def _need_rows(source, newest):
@@ -135,7 +154,9 @@ def _fetch_ssw(cutoff):
         raise FlareDatabaseError("none of the SSW snapshots could be downloaded")
     if failed:
         print(f"  {failed} snapshots could not be downloaded; they are retried on the next update")
-    return list(events.values())
+    fetched = _Fetched(events.values())
+    fetched.failed = failed
+    return fetched
 
 
 def _begin(text):
@@ -145,14 +166,18 @@ def _begin(text):
         return None
 
 
-def _update_ssw(conn, since=None):
+def _update_ssw(conn, since=None, notes=None):
     newest = _newest(conn, "SSW")
     _need_rows("SSW", newest)
     cutoff = since or newest - timedelta(days=SSW_OVERLAP_DAYS)
 
+    fetched = _fetch_ssw(cutoff.strftime("%Y%m%d"))
+    if getattr(fetched, "failed", 0) and notes is not None:
+        notes.append(f"{fetched.failed} SSW snapshots could not be downloaded")
+
     # each flare once, with every start time SSW gave it
     flares = []
-    for event in merge_duplicates(_fetch_ssw(cutoff.strftime("%Y%m%d"))):
+    for event in merge_duplicates(fetched):
         for row in _ssw_rows([event]):
             starts = {row["begin_time"]} | {_begin(m["event_start"]) for m in event.get("merged_from") or []}
             flares.append((row, starts - {None}))
@@ -259,10 +284,10 @@ def _fetch_noaa(first, last, directory):
     return fetched, problem
 
 
-def _update_noaa(conn):
+def _update_noaa(conn, notes=None):
     newest = _newest(conn, "NOAA")
     _need_rows("NOAA", newest)
-    first, last = newest.date(), date.today() - timedelta(days=1)
+    first, last = newest.date() - timedelta(days=NOAA_OVERLAP_DAYS), date.today() - timedelta(days=1)
     if first > last:
         return 0
 
@@ -271,6 +296,19 @@ def _update_noaa(conn):
         rows = _load_noaa_flares(directory)
     if problem:
         print(f"  NOAA {problem}; the days after it are retried on the next update")
+        if notes is not None:
+            notes.append(f"NOAA {problem}")
+
+    # A report that did not arrive is not the same as one with no flares in it: the first leaves the day's
+    # rows alone, the second (a file with no XRA lines) replaces them with nothing. A missing report with a
+    # later one retrieved is a gap; missing days after the last retrieved one are just not published yet.
+    if fetched and notes is not None:
+        newest_got = max(fetched)
+        gaps = [d for d in (first + timedelta(n) for n in range((last - first).days + 1))
+                if d.strftime("%Y%m%d") not in fetched and d.strftime("%Y%m%d") < newest_got]
+        if gaps:
+            shown = ", ".join(d.isoformat() for d in gaps[:10]) + (f" and {len(gaps) - 10} more" if len(gaps) > 10 else "")
+            notes.append(f"no NOAA report for {shown} although later days were retrieved")
 
     # a day's report is complete, so it replaces whatever the database had for that day
     removed = 0
@@ -302,7 +340,7 @@ def _fetch_ncei(directory):
     return path
 
 
-def _update_ncei(conn):
+def _update_ncei(conn, notes=None):   # all or nothing: it either replaces the rows or raises
     with tempfile.TemporaryDirectory() as directory:
         rows = _load_ncei_flares(_fetch_ncei(directory))
 
@@ -357,6 +395,10 @@ def update_database(sources=None, output_path=None, since=None):
 
     Returns {source: {"added": n}} or {source: {"error": message}}; "added" is the net change
     in that source's rows. A source that fails is left as it was and the others still run.
+    A source that delivered only part of what it asked for (an interrupted NOAA download, SSW
+    snapshots that could not be fetched) keeps what it got, prints a PARTIAL line and raises a
+    UserWarning; the result keeps its usual {"added": n} shape, and its last_updated in
+    get_database_info() does not advance.
     Continues from the database you have: the one that ships with the package is copied to the
     default location first if you have none (flare-record-build makes a fresh one).
     """
@@ -374,18 +416,30 @@ def update_database(sources=None, output_path=None, since=None):
             f"The database at {path} still uses the old name LMSAL and couldn't be converted ({e}). "
             f"Check that the file is writable and not open elsewhere; nothing was changed.") from e
 
-    updaters = {"SSW": lambda conn: _update_ssw(conn, since), "NOAA": _update_noaa, "NCEI": _update_ncei}
+    updaters = {"SSW": lambda conn, notes: _update_ssw(conn, since, notes), "NOAA": _update_noaa, "NCEI": _update_ncei}
     results = {}
     conn = sqlite3.connect(str(path))
     try:
         with conn:
             if "position" not in {row[1] for row in conn.execute("PRAGMA table_info(flares)")}:
                 conn.execute("ALTER TABLE flares ADD COLUMN position TEXT")   # databases built by an older version
+            metadata.ensure_table(conn)   # likewise, from before metadata was kept
         for name in names:
             print(f"Updating {name}...")
             try:
                 with conn:   # all of this source's changes, or none of them
-                    results[name] = {"added": updaters[name](conn)}
+                    partial = []   # what the source couldn't deliver, if it got only part of it
+                    added = updaters[name](conn, partial)
+                    if partial:
+                        # the flares it did get stay, but the source isn't "fully refreshed": last_updated keeps its old value
+                        message = (f"{name} update was partial ({'; '.join(partial)}); the flares received were kept, "
+                                   f"last_updated for {name} was not advanced, the rest is retried on the next update")
+                        print(f"  PARTIAL: {message}")
+                        warnings.warn(message, UserWarning, stacklevel=2)
+                        results[name] = {"added": added}
+                    else:
+                        metadata.record_update(conn, name)   # commits with this source's rows
+                        results[name] = {"added": added}
             except Exception as e:
                 results[name] = {"error": str(e) or type(e).__name__}
     finally:

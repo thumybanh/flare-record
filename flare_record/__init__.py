@@ -3,6 +3,7 @@ from .exceptions import (
     FlareDatabaseInvalidError,
     FlareDatabaseNotFoundError,
 )
+from .metadata import get_database_info
 from .query import getData
 from .setup import build_database, download_database
 from .update import update_database
@@ -13,6 +14,7 @@ __all__ = [
     "build_database",
     "download_database",
     "update_database",
+    "get_database_info",
     "FlareDatabaseError",
     "FlareDatabaseNotFoundError",
     "FlareDatabaseInvalidError",

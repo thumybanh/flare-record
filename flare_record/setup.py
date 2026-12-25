@@ -19,6 +19,7 @@ from pathlib import Path
 
 from .db import DEFAULT_DB_PATH, get_db_path
 from .dedupe import merge_duplicates, position_without_ar
+from . import metadata
 
 # Older NOAA reports write classes as "X1", "C1.23", "C6,2" or a bare "C"; newer ones and SSW use "X1.0".
 CLASS_RE = re.compile(r"([ABCMX])(\d+(?:[.,]\d+)?)?")
@@ -217,6 +218,7 @@ def build_database(events_json_path, noaa_data_dir, output_path=None, ncei_csv_p
         "goes_class, goes_family, goes_magnitude, active_region, position) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         all_rows
     )
+    metadata.record_build(conn, sorted({row[0] for row in all_rows}))   # same transaction as the rows
     conn.commit()
     conn.close()
  

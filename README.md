@@ -35,6 +35,7 @@ the API running.
 - [Quick start](#quick-start)
 - [Trying it in the terminal](#trying-it-in-the-terminal)
 - [Updating the data](#updating-the-data)
+- [Identifying your data](#identifying-your-data)
 - [Query guide](#query-guide)
 - [Recipes](#recipes)
 - [Filters](#filters)
@@ -179,14 +180,14 @@ NCEI: +81957 flares
 ```
 
 It continues from your database instead of starting over. Each source is asked
-only for flares newer than the newest one you already have, so an update takes
+only for flares newer than the newest one you already have (NOAA starts 14 days earlier), so an update takes
 seconds to a few minutes, however old your database is. Run it as often as you
 like; a second run right after the first adds nothing.
 
 | Source | What it downloads |
 |---|---|
 | SSW | The archive snapshots from a week before your newest SSW flare. Flares SSW listed more than once are merged into one (see below), and each flare replaces any older version of itself in your database. The week of overlap picks up entries SSW corrected after posting. |
-| NOAA | NOAA's daily event reports from your newest flare's day to yesterday. The rows of those days are replaced. |
+| NOAA | NOAA's daily event reports from 14 days before your newest flare's day to yesterday. The rows of each day whose report was retrieved are replaced; a day whose report is unavailable keeps its rows (see [NOAA's 14-day overlap](#noaas-14-day-overlap)). |
 | NCEI | NCEI's current science-quality report (always one whole file). It is added as source `'NCEI'` and replaces the NCEI rows, unless it has fewer flares or lost region numbers, in which case it is refused. |
 
 ```bash
@@ -205,8 +206,34 @@ fs.update_database(['SSW', 'NCEI'])
 
 If one source can't be reached it is left exactly as it was, its error is
 reported (`{'NCEI': {'error': '...'}}`, and the command exits with status 1),
-and the other sources still update. A source that was interrupted partway
-picks up where it stopped on the next update.
+and the other sources still update. A source that was interrupted partway keeps what it
+received, prints a `PARTIAL:` line, raises a `UserWarning`, and picks up where it stopped on
+the next update (see [Identifying your data](#identifying-your-data) for what this means for
+`last_updated`).
+
+### NOAA's 14-day overlap
+
+NOAA publishes one report per day, and a report can be late or missing when you update. If the
+update started at your newest flare, a day that was unavailable while a later day arrived would
+never be asked for again. So each NOAA update re-reads the last `NOAA_OVERLAP_DAYS` (14) days
+before your newest NOAA flare and replaces the rows of the days it gets. That repeats no flare
+(a day is replaced, not added to), picks up a day that has appeared since, and takes in
+corrections to reports you already have.
+
+- **The 14 days are this package's choice, not NOAA's recommendation.** NOAA SWPC documents that
+  it regenerates the reports of the previous three days every day to include late additions and
+  changes ([solar and geophysical event reports](https://www.swpc.noaa.gov/products/solar-and-geophysical-event-reports));
+  the longer window leaves room for a missed update or two.
+- **A report that did not arrive is different from a report with no flares.** An empty report
+  replaces that day's rows with nothing; an unavailable one leaves them as they were.
+- **A gap is reported.** If a day's report is missing but a later one was retrieved, the update
+  is *partial*: the flares it did get are kept, a `PARTIAL:` line is printed, a `UserWarning`
+  names the missing dates, and `last_updated` for NOAA does not move. The result still looks like
+  `{'NOAA': {'added': 3}}`. Run the update again once NOAA has the report; a day NOAA never
+  publishes keeps the warning going until it falls out of the 14 days.
+- **Days before the overlap are not revisited.** A gap older than 14 days, or a correction NOAA
+  makes to a report older than that, is not picked up by updating. Rebuild the database
+  (`flare-record-build`) or recover those days by hand.
 
 An update continues from your own database. If you have none, the one that ships with
 the package is copied first, so a fresh install can update straight away. Upgrading the
@@ -240,6 +267,83 @@ flare-record-update --source ssw --since 20240101   # or from a date you pick
 `flare-record-build` from the dashboard's `events.json`, which is already merged;
 building merges duplicates too. One limit: if SSW has dropped an old version of
 an entry from every archive page, an old database can't tell it was a duplicate.
+
+## Identifying your data
+
+The data changes as you update it, so an analysis should say which data it used.
+`get_database_info()` describes the database `getData()` reads:
+
+```python
+import flare_record as fs
+
+data = fs.getData(source="SSW")
+info = fs.get_database_info()
+print(info)
+```
+
+For the snapshot that ships with the package (pretty-printed):
+
+```python
+{'package_version': '1.0.0',
+ 'snapshot_date': '2026-11-17',
+ 'dataset_id': 'e76d1fc51f5d25a1747f91de287573ee41f79e8310c9be4b0da1a4262fa59a95',
+ 'total_records': 189556,
+ 'sources': {
+     'SSW':  {'records': 50579, 'last_updated': None,
+              'earliest_event': '2002-09-26T11:40:00', 'latest_event': '2026-11-16T23:31:00'},
+     'NOAA': {'records': 56804, 'last_updated': None,
+              'earliest_event': '1996-07-31T01:32:00', 'latest_event': '2026-11-16T23:31:00'},
+     'NCEI': {'records': 82173, 'last_updated': None,
+              'earliest_event': '1995-01-03T00:04:00', 'latest_event': '2026-11-15T21:16:00'}}}
+```
+
+| Field | Meaning |
+|---|---|
+| `package_version` | The installed `flare_record` version (the code, not the data). |
+| `snapshot_date` | When the database was first built, ISO 8601 UTC. Updates never change it. `None` if the database predates this record. The shipped snapshot says `'2026-11-17'` (a date only). |
+| `dataset_id` | SHA-256 of the flare records, see below. |
+| `total_records` | Flares in the database. |
+| `sources` | `SSW`, `NOAA` and `NCEI`, each with the four fields below (`records` is 0 and the rest `None` for a source the database doesn't hold). |
+| `records` | Flares stored for that source. |
+| `last_updated` | When that source last had a **fully successful** refresh (a build or `update_database()`), ISO 8601 UTC. An update that checked everything and found nothing new counts. A failed update, or a partial one (see below), leaves it as it was. `None` if not recorded (the shipped snapshot doesn't say when each source was brought up to date). |
+| `earliest_event`, `latest_event` | Begin time of the source's first and last flare. |
+
+Counts, event times and `dataset_id` are computed from the flares themselves; only
+`snapshot_date` and `last_updated` are stored (in a small `flare_record_meta` table inside
+the database file, so they stay with the file when you copy it). Dates that can't be known,
+such as for a database made before this existed, are `None`, never guessed.
+
+**What `last_updated` does and doesn't say.** It is the last time the update for that source
+ran to the end. If NOAA's download stops partway or leaves a gap (a missing day with a later one
+retrieved), or some SSW archive snapshots can't be fetched, the flares that did arrive are kept, a `PARTIAL:` line is printed, a `UserWarning` is
+raised, and `last_updated` stays at its previous value until a later update completes. The
+result of `update_database()` keeps its usual shape (`{'NOAA': {'added': 3}}`). It does not
+promise that SSW, NOAA or NCEI themselves are complete or error-free; it only records when
+this package last finished reading them.
+
+**Three different "versions".** `package_version` is the software. `snapshot_date` is when
+the database was first built. `last_updated` is per source and moves each time you run
+`update_database()`. Updating a database changes `last_updated` but keeps `snapshot_date`.
+
+**`dataset_id`** is a SHA-256 over every flare record: `source`, `begin_time`, `peak_time`,
+`end_time`, `goes_class`, `goes_family`, `goes_magnitude`, `active_region` and `position`,
+sorted by those fields, one JSON line per record (`null` for a missing value), after the text
+`flare_record-dataset-v1`. Row order and ids don't matter; a flare stored twice counts twice.
+Timestamps don't count, so an update that changes no flare leaves it as it was, and any
+change to a record changes it. A database without a `position` column is treated as having
+it empty. It is computed on each call (about 0.7 s for the shipped snapshot) and never during `getData()`.
+
+**For reproducible research:**
+
+- Put `package_version`, `snapshot_date` and `dataset_id` in your paper or notebook.
+- Keep a copy of the database file you analysed (`cp ~/.flare_record/flares.db my-study.db`) and
+  archive it with your results. To use it later, set `FLARE_RECORD_DB=my-study.db`. This also
+  stops `flare-record-update` from changing the data under you.
+- Install an exact release (`@v1.0.0`) so the code and the shipped snapshot match.
+
+The identifier lets anyone check that their data is the same as yours (run
+`get_database_info()` and compare). It does **not** bring the data back: it is a fingerprint,
+not an archive, so if you didn't keep the file, an older state can't be rebuilt from it.
 
 ## Query guide
 
@@ -553,6 +657,7 @@ Everything below is available after `import flare_record as fs`.
 | `build_database(events_json_path, noaa_data_dir, output_path=None, ncei_csv_path=None)` | Build the database from source files |
 | `download_database(url, output_path=None)` | Download a pre-built database file |
 | `update_database(sources=None, output_path=None)` | Bring the database up to date from the sources |
+| `get_database_info()` | Describe the database: version, snapshot date, dataset identifier, per-source counts and update times |
 | `FlareDatabaseError` | Base class for database errors |
 | `FlareDatabaseNotFoundError` | No database file at the path |
 | `FlareDatabaseInvalidError` | File exists but can't be used |
@@ -617,6 +722,15 @@ include SSW. Returns `{source: {'added': n}}`, or `{source: {'error': message}}`
 source that failed, where `n` is the net change in that source's rows.
 Raises `ValueError` for an unknown source and `FlareDatabaseError` if the
 database is missing or broken.
+
+### `get_database_info()`
+
+Returns a dict describing the database `getData()` reads (the one `FLARE_RECORD_DB` names,
+else `~/.flare_record/flares.db`); fields are defined in
+[Identifying your data](#identifying-your-data). Changes nothing in the database, works on
+read-only files, and raises the same errors as `getData()` for a missing or broken one.
+Everything in it is read in one SQLite transaction, so the counts, dates and identifier
+always describe the same state of the file, even if an update runs at the same moment.
 
 ### `flare-record-build`
 
@@ -686,11 +800,12 @@ flare-record/
 │   ├── query.py             getData() and filter checks
 │   ├── setup.py             build_database(), download_database(), flare-record-build
 │   ├── update.py            update_database(), flare-record-update
+│   ├── metadata.py          get_database_info(); the metadata table and the dataset identifier
 │   ├── dedupe.py            merges SSW entries that list one flare twice
 │   ├── db.py                finds and validates the database file; copies the shipped snapshot
 │   ├── exceptions.py        FlareDatabaseNotFoundError, FlareDatabaseInvalidError
 │   └── data/flares.db       the snapshot that ships with the package
-└── tests/                   test_query.py, test_update.py, test_dedupe.py, test_bundled.py
+└── tests/                   test_query.py, test_update.py, test_dedupe.py, test_bundled.py, test_database_info.py
 ```
 
 ## Notes on the data
@@ -822,7 +937,7 @@ pytest
 ```
 
 ```
-105 passed in 0.29s
+226 passed in 4.1s
 ```
 
 Most tests build a small throwaway database from made-up SSW and NOAA

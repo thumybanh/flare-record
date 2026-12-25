@@ -191,13 +191,16 @@ def test_parse_ssw_snapshot_reads_the_event_table_and_skips_note_tables():
 
 def test_noaa_replaces_the_days_it_fetched_and_adds_new_ones(db, monkeypatch):
     def fake(first, last, directory):
-        assert first == datetime(2024, 5, 14).date()   # starts on the day of the newest flare
-        # the 14th now has a second flare; the 15th is new
+        assert first == datetime(2024, 4, 30).date()   # two weeks before the day of the newest flare
+        # reports with no flares for the days before; the 14th now has a second flare; the 15th is new
+        for name in ["20240430"] + [f"202405{d:02d}" for d in range(1, 14)]:
+            with open(f"{directory}/{name}events.txt", "w") as f:
+                f.write(":Product: no events\n")
         with open(f"{directory}/20240514events.txt", "w") as f:
             f.write(noaa_line("0203", "0209", "0219", "X1.7", 3664) + noaa_line("1240", "1255", "1305", "X1.2", 3664))
         with open(f"{directory}/20240515events.txt", "w") as f:
             f.write(noaa_line("0800", "0810", "0830", "M2.0", 3664))
-        return {"20240514", "20240515"}, None
+        return {"20240430"} | {f"202405{d:02d}" for d in range(1, 16)}, None
     monkeypatch.setattr(update, "_fetch_noaa", fake)
 
     assert update.update_database("NOAA") == {"NOAA": {"added": 2}}
@@ -207,7 +210,8 @@ def test_noaa_replaces_the_days_it_fetched_and_adds_new_ones(db, monkeypatch):
 
 def test_noaa_day_with_no_report_keeps_its_rows(db, monkeypatch):
     monkeypatch.setattr(update, "_fetch_noaa", lambda first, last, directory: (set(), "stopped at 20240514 (timed out)"))
-    assert update.update_database("NOAA") == {"NOAA": {"added": 0}}
+    with pytest.warns(UserWarning, match="NOAA update was partial.*20240514.*not advanced"):
+        assert update.update_database("NOAA") == {"NOAA": {"added": 0}}
     assert len(rows(db, "NOAA")) == 1
 
 
