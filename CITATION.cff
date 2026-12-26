@@ -1,0 +1,31 @@
+cff-version: 1.2.0
+message: "If you use Flare Record in your research, please cite it using these metadata."
+type: software
+title: Flare Record
+version: 1.0.0
+license: MIT
+repository-code: "https://github.com/thumybanh/flare-record"
+authors:
+  - given-names: Thu My
+    family-names: Banh
+  - given-names: Chetraj
+    family-names: Pandey
+abstract: >-
+  Flare Record (flare_record) is a Python package that integrates solar flare
+  records from three catalogs, the SolarSoft (SSW) Latest Events archive, the
+  NOAA Space Weather Prediction Center daily event reports, and the NOAA NCEI
+  science-quality GOES X-ray flare report, into one local SQLite database. It
+  provides a single query function for filtering records by catalog, time,
+  GOES class and active region, ships with a bundled database snapshot,
+  updates each catalog incrementally from its source, and reports a dataset
+  identifier so that analyses can record exactly which data they used.
+  Records are stored as each catalog reports them, without rescaling or
+  filtering.
+keywords:
+  - solar flares
+  - heliophysics
+  - GOES
+  - space weather
+  - scientific software
+  - data integration
+  - Python

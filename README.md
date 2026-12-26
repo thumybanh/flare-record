@@ -1,9 +1,13 @@
-# flare_record
+# Flare Record
 
-Search SSW, NOAA and NCEI solar flare records from one local database.
+Flare Record (`flare_record`) is a Python package for searching solar flare records from three
+catalogs in one local SQLite database:
 
-**SSW** is the SolarSoft Latest Events archive, hosted by the Lockheed Martin Solar and Astrophysics
-Laboratory (LMSAL). **NOAA** is the SWPC daily event reports. **NCEI** is NOAA NCEI's science-quality GOES flare report.
+- **SSW**: the SolarSoft Latest Events archive, hosted by the Lockheed Martin Solar and
+  Astrophysics Laboratory (LMSAL).
+- **NOAA**: the NOAA Space Weather Prediction Center (SWPC) daily solar event reports.
+- **NCEI**: the NOAA National Centers for Environmental Information (NCEI) science-quality GOES
+  X-ray flare report.
 
 ![How flare_record works: source data is cleaned into one SQLite file, flares.db (shipped with the package, updated on demand), and getData turns your filters into one SQL query on it](docs/how-it-works.svg)
 
@@ -20,273 +24,299 @@ fs.getData(GOESclass='X1', timerange='20240514', source='NOAA')
   'end_time': '2024-05-14T13:05:00', 'goes_class': 'X1.2', 'active_region': 3664}]
 ```
 
-No network access is required to query the local database.
-The bundled SQLite snapshot contains 189,556 records across
-SSW, NOAA and NCEI. Indexed queries allow researchers to
-retrieve records directly from their local environment.
-
-This package is separate from the
-[`solar-events-dashboard`](https://github.com/thumybanh/solar-events-dashboard)
-web API. Both read the same `events.json`, but neither depends on the other:
-the API keeps working without this package, and this package works without
-the API running.
+The package ships with a database snapshot (built 2026-11-17, 189,556 records), so queries need
+no network access. Updating the database from the three sources is optional and runs only when
+you ask for it.
 
 ## Contents
 
+- [Installation](#installation)
 - [Quick start](#quick-start)
-- [Trying it in the terminal](#trying-it-in-the-terminal)
+- [What getData returns](#what-getdata-returns)
+- [Querying](#querying)
+- [Recipes](#recipes)
 - [Updating the data](#updating-the-data)
 - [Identifying your data](#identifying-your-data)
-- [Query guide](#query-guide)
-- [Recipes](#recipes)
-- [Filters](#filters)
-- [What you get back](#what-you-get-back)
+- [Data quality and limitations](#data-quality-and-limitations)
+- [Building and downloading databases](#building-and-downloading-databases)
 - [API reference](#api-reference)
-- [How it works](#how-it-works)
-- [Notes on the data](#notes-on-the-data)
 - [Configuration](#configuration)
 - [Errors](#errors)
+- [How it works](#how-it-works)
 - [Tests](#tests)
+- [Citation](#citation)
+- [Contributing](#contributing)
+- [License](#license)
 
-## Quick start
+## Installation
 
-Requires Python 3.9 or newer. The dependencies, `httpx` and `beautifulsoup4`,
-install automatically (they're used only to download and update data).
+Flare Record requires Python 3.9 or newer. Its two dependencies, `httpx` and `beautifulsoup4`,
+are installed automatically and are used only for downloading and updating data.
 
-**1. Install** (into any virtual environment). For research, install an exact release so
-the code and the shipped snapshot are the same ones every time, not whatever is on `main`:
+For research, install an exact release, so that the code and the bundled snapshot are the same
+every time:
 
 ```bash
 pip install git+https://github.com/thumybanh/flare-record.git@v1.0.0
 ```
 
-Check what you have with `python -c "import flare_record; print(flare_record.__version__)"`.
-Each release ships the snapshot it was built with (v1.0.0: built 2026-11-17, 189,556 flares), so
-quote the release number and the date of your last `flare-record-update` when you report results.
-To follow the newest code instead, leave off `@v1.0.0`.
+Check the installed version with `python -c "import flare_record; print(flare_record.__version__)"`.
 
-For development, clone it and install editable instead:
+For development, clone the repository and install it in editable mode with the test
+dependencies (see [CONTRIBUTING.md](CONTRIBUTING.md)):
 
 ```bash
 git clone https://github.com/thumybanh/flare-record
 pip install -e "flare-record[test]"
 ```
 
-The source is in `src/flare_record/` (the standard `src` layout); you still `import flare_record`.
+The source code is in `src/flare_record/`; the package is imported as `flare_record`.
 
-**2. Query it.** The package ships with a snapshot of the database, so there is nothing
-to build or download. The first query copies it to `~/.flare_record/flares.db`
-(about 30 MB: SSW, NOAA and NCEI flares up to mid-November 2026):
+## Quick start
 
 ```python
 import flare_record as fs
 
 results = fs.getData(source='NOAA', flareType='x')
-print(len(results))            # 281
+print(len(results))              # 281
 print(results[0]['goes_class'])  # X2.1
 ```
 
-**3. Catch up on newer flares** whenever you like, by typing one command in a
-terminal. It adds what has been published since your database's newest flare, straight
-from SSW, NOAA and NCEI to your own computer:
+The first query copies the bundled snapshot to `~/.flare_record/flares.db` (about 30 MB). Your
+copy changes only when you update or replace it. To add the flares published since the
+snapshot, run:
 
 ```bash
 flare-record-update
 ```
 
-Nothing runs on its own: the package is a snapshot and your copy only changes when
-you update it. See [Updating the data](#updating-the-data).
+See [Updating the data](#updating-the-data). `help(fs.getData)` lists every query option.
 
-**Rebuilding from source data** (optional) replaces your database with one built from
-the [`solar-events-dashboard`](https://github.com/thumybanh/solar-events-dashboard)
-repo, which holds the source data. Run it from the root of that repo; it reads
-`data/events.json` and `data/noaa_data/` (and `data/goes_sciquality/` if present), and
-running it from any other folder fails with `Can't find data/events.json` unless you set
-the paths, see [Configuration](#configuration):
+## What getData returns
 
-```bash
-flare-record-build
-```
-
-```
-Loading SSW events from data/events.json...
-  50565 events
-Loading NOAA flares from data/noaa_data...
-  56821 flares
-Loading NCEI flares from data/goes_sciquality/sci_xrsf-l2-flrpt_geo_s19950103_e20261003_v1-0-1.csv...
-  81581 flares
-
-Wrote 188936 rows to /Users/you/.flare_record/flares.db
-```
-
-It replaces your database each time, including any updates you made, so most people
-never need it.
-
-## Trying it in the terminal
-
-Start Python with the virtual environment active (any folder works once
-the database is built):
-
-```bash
-source venv/bin/activate    # the venv you installed into
-python
-```
-
-Then at the `>>>` prompt:
+`getData()` returns a list of dicts sorted by `begin_time`. Each dict has exactly six fields:
 
 ```python
->>> import flare_record as fs
->>> r = fs.getData(GOESclass='X1', timerange='20240514')
->>> len(r)
-6
->>> for x in r:
-...     print(x['source'], x['begin_time'], x['goes_class'], x['active_region'])
-...
-SSW 2024-05-14T02:03:00 X1.7 3664
-NOAA 2024-05-14T02:03:00 X1.7 3664
-NCEI 2024-05-14T02:03:00 X1.6 3664
-SSW 2024-05-14T12:40:00 X1.2 3664
-NOAA 2024-05-14T12:40:00 X1.2 3664
-NCEI 2024-05-14T12:40:00 X1.2 3664
->>> help(fs.getData)      # every option, in the terminal
->>> exit()
+{
+    'source': 'SSW',                      # 'SSW', 'NOAA' or 'NCEI'
+    'begin_time': '2015-08-05T21:26:00',  # UTC
+    'peak_time': '2015-08-05T21:29:00',   # UTC, or None
+    'end_time': '2015-08-05T21:29:00',    # UTC, or None
+    'goes_class': 'B7.1',                 # GOES class as reported by the source, written 'X1.0' style
+    'active_region': 2396,                # 4-digit NOAA active region number, or None
+}
 ```
 
-If the package code changes, quit Python and start it again; an open
-session keeps using the old code.
+- Times are ISO 8601 strings in UTC, so they sort and compare correctly as text. Use
+  `datetime.fromisoformat(r['begin_time'])` to get a `datetime`.
+- A flare usually appears once per catalog that lists it. The catalogs can differ on class and
+  times (on 2024-05-10 at 06:27, NOAA gives X3.9 and SSW X4.0), and each row is kept as its
+  source reported it. Rows from different catalogs are not linked to each other.
+- `getData()` does not return flare locations, catalog event identifiers or the cross-catalog
+  matching flags of the solar-events-dashboard. The database stores SSW's position text for
+  internal duplicate merging, but it is not part of the query output.
 
-| You see | Fix |
+## Querying
+
+`getData(source=None, timerange=None, flareType=None, GOESclass=None, activeRegion=None)`
+
+| Parameter | Filters on | Examples |
+|---|---|---|
+| `source` | Catalog | `'SSW'`, `'NOAA'`, `'NCEI'`, or a list, tuple or set such as `['SSW', 'NOAA']` |
+| `timerange` | When the flare began | `'2024'`, `'202405'`, `'20240514'`, `'2024-05-14'`, `('20240501', '20240531')` |
+| `flareType` | Class family | `'a'`, `'b'`, `'c'`, `'m'`, `'x'` (or uppercase) |
+| `GOESclass` | Family, class bin or exact class | `'X'`, `'X1'`, `'X1.0'`, `'C1.23'` |
+| `activeRegion` | NOAA active region | `13664`, `'3664'`, `'AR13664'` |
+
+- Every filter is optional; with none, every row is returned. Filters combine with AND.
+- Text is case-insensitive and surrounding spaces are ignored.
+- Filters that cannot both be true, such as `flareType='m'` with `GOESclass='X1'`, return `[]`.
+- Values that make no sense raise `ValueError` (see [Errors](#errors)).
+- `'LMSAL'`, the name SSW had in earlier databases of this package, is still accepted as a
+  `source` and returns SSW rows, which are labelled `'SSW'`.
+
+The examples below use the bundled snapshot.
+
+```python
+fs.getData(source='NOAA', flareType='x')                   # 281 flares: every NOAA X-class flare
+fs.getData(timerange='20240514')                           # 24 flares: 11 SSW, 6 NOAA, 7 NCEI
+fs.getData(source='SSW', timerange='20240514')             # 11 flares
+fs.getData(source=['SSW', 'NOAA'], timerange='20240514')   # 17 flares
+fs.getData()                                               # 189,556 flares
+```
+
+**`timerange`.** A flare matches if it *began* inside the range.
+
+| You pass | It means |
 |---|---|
-| `ModuleNotFoundError: No module named 'flare_record'` | Activate the venv you installed into |
-| `Can't find data/events.json` from `flare-record-build` | `cd` to the `solar-events-dashboard` root first |
-| `FlareDatabaseNotFoundError` or `FlareDatabaseInvalidError` | `cd` to the `solar-events-dashboard` root, run `flare-record-build` |
+| `'2024'` | All of 2024 |
+| `'202405'`, `'2024-05'` or `'2024/05'` | All of May 2024 |
+| `'20240514'`, `'2024-05-14'` or `'2024/05/14'` | All of that day |
+| `datetime.date(2024, 5, 14)` | All of that day |
+| `datetime.datetime(2024, 5, 14, 12, 0)` | That minute |
+| `(start, end)` using any of the above | From the start of `start` to the end of `end` |
+
+```python
+from datetime import datetime
+
+fs.getData(flareType='x', timerange='2024')         # 157 flares
+fs.getData(flareType='x', timerange='2024-05')      # 62 flares
+fs.getData(timerange=(datetime(2024, 5, 14, 12), datetime(2024, 5, 14, 18)))   # 12 flares
+```
+
+Timezone-aware datetimes are converted to UTC; naive ones are treated as UTC. Impossible dates
+(`'20240231'`), a start after the end, and values that are not dates raise `ValueError`.
+
+**`GOESclass`.** Classes are matched at the precision you type.
+
+| You pass | It matches |
+|---|---|
+| `'X'` | The whole X family (same as `flareType='x'`) |
+| `'X1'` | The X1 bin: X1.0 to X1.9 |
+| `'X1.0'` | Exactly X1.0, including older NOAA records written `X1` |
+| `'C1.2'` | C1.2, and two-decimal NOAA classes that round to it (`C1.17`, `C1.21`) |
+| `'C1.23'` | Exactly C1.23 |
+
+```python
+fs.getData(GOESclass='X1', timerange='202405')                          # 39 flares
+fs.getData(GOESclass='X1.0', source='NOAA', timerange=('1996', '2002'))  # 8 flares
+```
+
+**`activeRegion`.** NOAA reuses 4-digit region numbers since 2002, so region 13664 is often
+written 3664. Regions are stored as 4-digit numbers, and `13664`, `3664`, `'13664'`, `'AR3664'`
+and `'ar 13664'` all find the same region. Flares without a recorded region never match.
+
+```python
+fs.getData(activeRegion=13664, flareType='x')                                    # 34 flares
+fs.getData(GOESclass='X1', source='NOAA', timerange='20240514', activeRegion='AR3664')   # 2 flares
+```
+
+## Recipes
+
+Results are plain lists of dicts, so ordinary Python is enough.
+
+```python
+from collections import Counter
+
+# Count by class family
+Counter(r['goes_class'][0] for r in fs.getData(timerange='202405', source='NOAA'))
+# Counter({'C': 235, 'M': 122, 'X': 21})
+
+# Count by catalog
+Counter(r['source'] for r in fs.getData(flareType='x', timerange='2024'))
+# Counter({'NOAA': 54, 'NCEI': 52, 'SSW': 51})
+
+# Strongest flare in a region (rank the letter first: A < B < C < M < X)
+def strength(r):
+    return 'ABCMX'.index(r['goes_class'][0]), float(r['goes_class'][1:] or 0)
+
+max(fs.getData(activeRegion=3664), key=strength)['goes_class']   # 'X8.7'
+```
+
+**Compare the catalogs.** Grouping rows by begin time shows where the catalogs agree. This pairs
+rows only when their begin times are identical; catalogs often differ by a minute or more, so a
+flare listed under one key may appear under a nearby time in another catalog.
+
+```python
+from collections import defaultdict
+
+by_start = defaultdict(dict)
+for r in fs.getData(flareType='x', timerange='202405'):
+    by_start[r['begin_time']][r['source']] = r['goes_class']
+
+by_start['2024-05-03T02:11:00']   # {'SSW': 'X1.7', 'NOAA': 'X1.6', 'NCEI': 'X1.6'}
+```
+
+**Duration.** Read [Timestamps and durations](#timestamps-and-durations) before analyzing
+durations.
+
+```python
+from datetime import datetime
+
+def duration_minutes(r):
+    if r['end_time'] is None:
+        return None
+    return (datetime.fromisoformat(r['end_time']) - datetime.fromisoformat(r['begin_time'])).total_seconds() / 60
+
+duration_minutes(fs.getData(source='NOAA', GOESclass='X8.7', timerange='2024')[0])   # 16.0
+```
+
+**Save to CSV, or use pandas** (pandas is not required by the package):
+
+```python
+import csv
+
+results = fs.getData(flareType='x', timerange='2024')
+with open('x_flares_2024.csv', 'w', newline='') as f:
+    writer = csv.DictWriter(f, fieldnames=results[0].keys())
+    writer.writeheader()
+    writer.writerows(results)
+
+# import pandas as pd; df = pd.DataFrame(results)
+```
 
 ## Updating the data
 
-The package is a snapshot, so a database built from it falls behind. To catch up
-on your own, run this in a terminal:
+`flare-record-update` (or `update_database()` in Python) adds the flares each catalog has
+published since the newest one in your database. It continues from your database rather than
+rebuilding it, and a second run right after the first adds nothing.
 
 ```bash
-flare-record-update
+flare-record-update                    # all three catalogs
+flare-record-update --source noaa      # one catalog
+flare-record-update --source ssw noaa  # several
 ```
-
-```
-Updating SSW...
-  17 SSW snapshots since 20261012
-Updating NOAA...
-Updating NCEI...
-  downloading sci_xrsf-l2-flrpt_geo_s19950103_e20261027_v1-0-1.csv
-
-SSW: +113 flares
-NOAA: +89 flares
-NCEI: +81957 flares
-```
-
-It continues from your database instead of starting over. Each source is asked
-only for flares newer than the newest one you already have (NOAA starts 14 days earlier), so an update takes
-seconds to a few minutes, however old your database is. Run it as often as you
-like; a second run right after the first adds nothing.
-
-| Source | What it downloads |
-|---|---|
-| SSW | The archive snapshots from a week before your newest SSW flare. Flares SSW listed more than once are merged into one (see below), and each flare replaces any older version of itself in your database. The week of overlap picks up entries SSW corrected after posting. |
-| NOAA | NOAA's daily event reports from 14 days before your newest flare's day to yesterday. The rows of each day whose report was retrieved are replaced; a day whose report is unavailable keeps its rows (see [NOAA's 14-day overlap](#noaas-14-day-overlap)). |
-| NCEI | NCEI's current science-quality report (always one whole file). It is added as source `'NCEI'` and replaces the NCEI rows, unless it has fewer flares or lost region numbers, in which case it is refused. |
-
-```bash
-flare-record-update --source noaa          # one source
-flare-record-update --source ssw noaa    # or several
-```
-
-The same from Python:
 
 ```python
-fs.update_database()                  # all three
-fs.update_database('NOAA')            # one
+fs.update_database()                   # all three
 fs.update_database(['SSW', 'NCEI'])
 # {'SSW': {'added': 113}, 'NCEI': {'added': 81957}}
 ```
 
-If one source can't be reached it is left exactly as it was, its error is
-reported (`{'NCEI': {'error': '...'}}`, and the command exits with status 1),
-and the other sources still update. A source that was interrupted partway keeps what it
-received, prints a `PARTIAL:` line, raises a `UserWarning`, and picks up where it stopped on
-the next update (see [Identifying your data](#identifying-your-data) for what this means for
-`last_updated`).
+Each catalog is updated in its own way:
 
-### NOAA's 14-day overlap
+| Catalog | Update strategy |
+|---|---|
+| SSW | Reads the archive snapshots from one week before your newest SSW flare. Entries SSW listed more than once are merged, and each flare replaces any older version of itself. The week of overlap picks up entries SSW corrected after posting. |
+| NOAA | Reads the daily event reports from 14 days before your newest NOAA flare to yesterday. The rows of each day whose report was retrieved are replaced; a day whose report is unavailable keeps its rows. |
+| NCEI | Downloads NCEI's current report, which always covers the whole record, and replaces all NCEI rows. A report with fewer flares, or one that loses more than 1% of its region numbers, is refused. |
 
-NOAA publishes one report per day, and a report can be late or missing when you update. If the
-update started at your newest flare, a day that was unavailable while a later day arrived would
-never be asked for again. So each NOAA update re-reads the last `NOAA_OVERLAP_DAYS` (14) days
-before your newest NOAA flare and replaces the rows of the days it gets. That repeats no flare
-(a day is replaced, not added to), picks up a day that has appeared since, and takes in
-corrections to reports you already have.
+**Failures and partial updates.** Each catalog is updated in its own transaction. A catalog that
+cannot be reached is left exactly as it was and reported as `{'NCEI': {'error': '...'}}` (the
+command exits with status 1), while the others still update. A catalog that delivers only part
+of what was requested (an interrupted NOAA download, a missing NOAA day with a later day
+retrieved, or SSW snapshots that could not be fetched) keeps the flares it received, prints a
+`PARTIAL:` line and raises a `UserWarning`; its `last_updated` value does not advance, and the
+next update retries the rest. The result keeps its usual `{'added': n}` form.
 
-- **The 14 days are this package's choice, not NOAA's recommendation.** NOAA SWPC documents that
-  it regenerates the reports of the previous three days every day to include late additions and
-  changes ([solar and geophysical event reports](https://www.swpc.noaa.gov/products/solar-and-geophysical-event-reports));
-  the longer window leaves room for a missed update or two.
-- **A report that did not arrive is different from a report with no flares.** An empty report
-  replaces that day's rows with nothing; an unavailable one leaves them as they were.
-- **A gap is reported.** If a day's report is missing but a later one was retrieved, the update
-  is *partial*: the flares it did get are kept, a `PARTIAL:` line is printed, a `UserWarning`
-  names the missing dates, and `last_updated` for NOAA does not move. The result still looks like
-  `{'NOAA': {'added': 3}}`. Run the update again once NOAA has the report; a day NOAA never
-  publishes keeps the warning going until it falls out of the 14 days.
-- **Days before the overlap are not revisited.** A gap older than 14 days, or a correction NOAA
-  makes to a report older than that, is not picked up by updating. Rebuild the database
-  (`flare-record-build`) or recover those days by hand.
+**NOAA's 14-day overlap.** NOAA regenerates the reports of the previous three days every day to
+include late additions and corrections
+([SWPC event reports](https://www.swpc.noaa.gov/products/solar-and-geophysical-event-reports)).
+Re-reading 14 days (a choice of this package, `NOAA_OVERLAP_DAYS`) picks up those corrections and
+days that were unavailable at the previous update, without adding any flare twice. An empty
+report replaces that day's rows with nothing; an unavailable report leaves them unchanged. Gaps
+and corrections older than 14 days are not revisited; rebuild the database to include them.
 
-An update continues from your own database. If you have none, the one that ships with
-the package is copied first, so a fresh install can update straight away. Upgrading the
-package never replaces your database, so your updates are kept; delete
-`~/.flare_record/flares.db` to start again from the newer snapshot that ships with the
-new version.
-
-### SSW duplicates
-
-SSW sometimes lists one flare twice, with start times a few minutes apart, or
-corrects a start time and lists the flare again. An update merges those, using
-the same rule as the dashboard: two entries are one flare when they have the
-same GOES class, the same peak time and the same position (SSW's derived
-position, ignoring the `( AR )` region number, which only one of the two
-entries often has). If the positions differ they are different flares, even
-with the same class and peak time. The merged flare is SSW's latest version of
-the entry, or the earlier start if SSW kept listing both.
-
-An update stores that position (the `position` column, SSW rows only; it isn't
-returned by `getData`) and adds the column to databases built by older versions.
-Rows from those older databases have no position, so an update can only match them
-by their start and peak time. Duplicates already in an old database, from before the
-week an update re-reads, stay until you re-read that stretch of SSW's archive:
+**SSW duplicates.** SSW sometimes lists one flare twice, with start times a few minutes apart.
+Two SSW entries are treated as one flare when they have the same GOES class, peak time and
+position (ignoring the active region number). Databases built before positions were stored can
+be cleaned by re-reading SSW's archive from a chosen date:
 
 ```bash
-flare-record-update --source ssw --since 20020926   # the whole archive: thousands of pages, slow
-flare-record-update --source ssw --since 20240101   # or from a date you pick
+flare-record-update --source ssw --since 20240101
 ```
 
-`fs.update_database('SSW', since='2024-01-01')` does the same. Or rebuild with
-`flare-record-build` from the dashboard's `events.json`, which is already merged;
-building merges duplicates too. One limit: if SSW has dropped an old version of
-an entry from every archive page, an old database can't tell it was a duplicate.
+**First use and upgrades.** If you have no database, the bundled snapshot is copied first, so a
+fresh installation can update immediately. Installing a newer version of the package never
+replaces your database; delete `~/.flare_record/flares.db` to start from the newer snapshot.
 
 ## Identifying your data
 
-The data changes as you update it, so an analysis should say which data it used.
-`get_database_info()` describes the database `getData()` reads:
+Because the data change when you update them, an analysis should record which data it used.
+`get_database_info()` describes the database that `getData()` reads. For the bundled snapshot:
 
 ```python
-import flare_record as fs
-
-data = fs.getData(source="SSW")
-info = fs.get_database_info()
-print(info)
-```
-
-For the snapshot that ships with the package (pretty-printed):
-
-```python
+>>> fs.get_database_info()
 {'package_version': '1.0.0',
  'snapshot_date': '2026-11-17',
  'dataset_id': 'e76d1fc51f5d25a1747f91de287573ee41f79e8310c9be4b0da1a4262fa59a95',
@@ -302,660 +332,357 @@ For the snapshot that ships with the package (pretty-printed):
 
 | Field | Meaning |
 |---|---|
-| `package_version` | The installed `flare_record` version (the code, not the data). |
-| `snapshot_date` | When the database was first built, ISO 8601 UTC. Updates never change it. `None` if the database predates this record. The shipped snapshot says `'2026-11-17'` (a date only). |
-| `dataset_id` | SHA-256 of the flare records, see below. |
-| `total_records` | Flares in the database. |
-| `sources` | `SSW`, `NOAA` and `NCEI`, each with the four fields below (`records` is 0 and the rest `None` for a source the database doesn't hold). |
-| `records` | Flares stored for that source. |
-| `last_updated` | When that source last had a **fully successful** refresh (a build or `update_database()`), ISO 8601 UTC. An update that checked everything and found nothing new counts. A failed update, or a partial one (see below), leaves it as it was. `None` if not recorded (the shipped snapshot doesn't say when each source was brought up to date). |
-| `earliest_event`, `latest_event` | Begin time of the source's first and last flare. |
+| `package_version` | The installed version of the code. |
+| `snapshot_date` | When the database was first built (ISO 8601, UTC). Updates do not change it. |
+| `dataset_id` | SHA-256 fingerprint of the flare records (see below). |
+| `total_records` | Number of flare records in the database. |
+| `records` | Records stored for that catalog. |
+| `last_updated` | When that catalog last had a fully successful build or update (ISO 8601, UTC). Failed and partial updates leave it unchanged. `None` when not recorded, as in the bundled snapshot. |
+| `earliest_event`, `latest_event` | Begin time of the catalog's first and last record. |
 
-Counts, event times and `dataset_id` are computed from the flares themselves; only
-`snapshot_date` and `last_updated` are stored (in a small `flare_record_meta` table inside
-the database file, so they stay with the file when you copy it). Dates that can't be known,
-such as for a database made before this existed, are `None`, never guessed.
-
-**What `last_updated` does and doesn't say.** It is the last time the update for that source
-ran to the end. If NOAA's download stops partway or leaves a gap (a missing day with a later one
-retrieved), or some SSW archive snapshots can't be fetched, the flares that did arrive are kept, a `PARTIAL:` line is printed, a `UserWarning` is
-raised, and `last_updated` stays at its previous value until a later update completes. The
-result of `update_database()` keeps its usual shape (`{'NOAA': {'added': 3}}`). It does not
-promise that SSW, NOAA or NCEI themselves are complete or error-free; it only records when
-this package last finished reading them.
-
-**Three different "versions".** `package_version` is the software. `snapshot_date` is when
-the database was first built. `last_updated` is per source and moves each time you run
-`update_database()`. Updating a database changes `last_updated` but keeps `snapshot_date`.
-
-**`dataset_id`** is a SHA-256 over every flare record: `source`, `begin_time`, `peak_time`,
-`end_time`, `goes_class`, `goes_family`, `goes_magnitude`, `active_region` and `position`,
-sorted by those fields, one JSON line per record (`null` for a missing value), after the text
-`flare_record-dataset-v1`. Row order and ids don't matter; a flare stored twice counts twice.
-Timestamps don't count, so an update that changes no flare leaves it as it was, and any
-change to a record changes it. A database without a `position` column is treated as having
-it empty. It is computed on each call (about 0.7 s for the shipped snapshot) and never during `getData()`.
+`dataset_id` is a SHA-256 hash over every flare record (source, times, class, magnitude, active
+region and SSW position), sorted, so row order does not matter. Any change to a record changes
+it; an update that changes no record leaves it unchanged. It identifies the data but cannot
+restore them.
 
 **For reproducible research:**
 
-- Put `package_version`, `snapshot_date` and `dataset_id` in your paper or notebook.
-- Keep a copy of the database file you analysed (`cp ~/.flare_record/flares.db my-study.db`) and
-  archive it with your results. To use it later, set `FLARE_RECORD_DB=my-study.db`. This also
-  stops `flare-record-update` from changing the data under you.
-- Install an exact release (`@v1.0.0`) so the code and the shipped snapshot match.
+- Report `package_version`, `snapshot_date` and `dataset_id`.
+- Install an exact release (`@v1.0.0`).
+- Keep a copy of the database you analyzed (`cp ~/.flare_record/flares.db my-study.db`) and point
+  `FLARE_RECORD_DB` at it, which also keeps updates from changing it.
 
-The identifier lets anyone check that their data is the same as yours (run
-`get_database_info()` and compare). It does **not** bring the data back: it is a fingerprint,
-not an archive, so if you didn't keep the file, an older state can't be rebuilt from it.
+## Data quality and limitations
 
-## Query guide
+Flare Record stores each catalog's records as the catalog published them. It does not rescale,
+correct, filter or flag records. The counts in this section are for the bundled snapshot (built
+2026-11-17); an updated or rebuilt database will differ.
 
-Copy any of these into Python after `import flare_record as fs`. Output is
-from the snapshot that ships with the package (built 2026-11-17), shortened with `...`.
+### Historical GOES calibration differences
 
-### One filter
+GOES flare classes are based on the peak 1–8 Å (XRS-B, 0.1–0.8 nm) X-ray irradiance. Until
+GOES-16 became NOAA's primary operational X-ray satellite on 9 December 2019, the operational
+GOES-8 to GOES-15 irradiances distributed by SWPC included scaling factors (0.7 for XRS-B, 0.85
+for XRS-A) that had been applied to match the earlier GOES-7 measurements. NCEI's
+science-quality reprocessed data remove these factors and report irradiances in physical units,
+as do the GOES-16 and later data. For flares before the transition, science-quality irradiances
+are therefore about 1/0.7 ≈ 1.43 times the operational values; NOAA's example is an X2.5 flare
+reported operationally from GOES-15 that corresponds to X3.6 in the science-quality data
+([GOES-R XRS L2 User's Guide](https://data.ngdc.noaa.gov/platforms/solar-space-observing-satellites/goes/goes16/l2/docs/GOES-R_XRS_L2_Data_Users_Guide.pdf);
+[science-quality GOES 8–15 XRS readme](https://www.ncei.noaa.gov/data/goes-space-environment-monitor/access/science/xrs/GOES_1-15_XRS_Science-Quality_Data_Readme.pdf)).
 
-```python
-# Every X-class flare NOAA has recorded
-fs.getData(source='NOAA', flareType='x')         # 281 flares
+Hu et al. ([2025](https://doi.org/10.48550/arXiv.2512.13417)) found that historical SSW
+classifications follow the operational scaling as well: before the GOES-16 transition, SSW
+classes differ from the science-quality classes by about the same factor as SWPC's, and agree
+with SWPC more closely than with any other catalog.
 
-# Everything from every source on one day
-fs.getData(timerange='20240514')                  # 24 flares: 11 SSW, 6 NOAA, 7 NCEI
-
-# Only SSW, or two sources named explicitly (leaving source out means every source in the database)
-fs.getData(source='ssw', timerange='20240514')  # 11 flares
-fs.getData(source=['NOAA', 'SSW'], timerange='20240514')  # 17 flares
-
-# Every flare in the database
-fs.getData()                                      # 189,556 flares
-```
-
-### Dates: a year, a month, a day, a range, or a time window
-
-```python
-fs.getData(flareType='x', timerange='2024')       # 157 flares, all of 2024
-fs.getData(flareType='x', timerange='2024-05')    # 62 flares, May 2024
-fs.getData(timerange=('2024-05-10', '2024-05-11'))  # both days, inclusive
-
-from datetime import datetime
-fs.getData(timerange=(datetime(2024, 5, 14, 12), datetime(2024, 5, 14, 18)))
-```
-
-```
-SSW    2024-05-14T12:40:00  X1.2  AR 3664
-NOAA   2024-05-14T12:40:00  X1.2  AR 3664
-NCEI   2024-05-14T12:40:00  X1.2  AR 3664
-SSW    2024-05-14T15:16:00  C9.7  AR 3664
-NOAA   2024-05-14T15:16:00  C9.6  AR 3664
-...    (12 flares)
-```
-
-### GOES class: a family, a bin, or an exact class
-
-```python
-fs.getData(GOESclass='X')                         # every X flare (same as flareType='x')
-fs.getData(GOESclass='X1', timerange='202405')    # 39 flares: X1.0 through X1.9
-fs.getData(GOESclass='X1.0', source='NOAA', timerange=('1996', '2002'))  # exactly X1.0
-```
-
-```
-NOAA   1998-04-27T08:55:00  X1.0  AR 8210
-NOAA   1998-08-24T21:50:00  X1.0  AR 8307
-NOAA   1998-11-24T02:07:00  X1.0  AR None
-NOAA   2000-06-18T01:52:00  X1.0  AR 9033
-NOAA   2000-07-11T12:12:00  X1.0  AR 9077    <- NOAA wrote this one as "X1"
-...    (8 flares)
-```
-
-### One active region, all sources side by side
-
-```python
-fs.getData(activeRegion=13664, flareType='x')     # 34 flares
-```
-
-```
-SSW    2024-05-08T04:37:00  X1.0  AR 3664
-NOAA   2024-05-08T04:37:00  X1.0  AR 3664
-NCEI   2024-05-08T04:37:00  X1.0  AR 3664
-NCEI   2024-05-08T21:07:00  X1.0  AR 3664
-SSW    2024-05-08T21:08:00  X1.0  AR 3664
-NOAA   2024-05-08T21:08:00  X1.0  AR 3664
-...
-```
-
-`13664`, `3664`, `'13664'` and `'AR3664'` all find the same region.
-
-### Everything combined
-
-```python
-fs.getData(GOESclass='X1', source='NOAA', timerange='20240514', activeRegion='AR3664')
-```
-
-```
-NOAA   2024-05-14T02:03:00  X1.7  AR 3664
-NOAA   2024-05-14T12:40:00  X1.2  AR 3664
-```
-
-## Recipes
-
-Results are plain Python lists of dicts, so ordinary Python is enough.
-Each recipe below runs as written after `import flare_record as fs`.
-
-### Count flares
+In Flare Record, NOAA and pre-2019 SSW classes are therefore on the operational scale and NCEI
+classes on the science-quality scale. The same class filter can select different flares in
+different catalogs. In March 2015, for example:
 
 ```python
 from collections import Counter
 
-# By class family
-may = fs.getData(timerange='202405', source='NOAA')
-Counter(r['goes_class'][0] for r in may)
-# {'C': 235, 'M': 122, 'X': 21}
-
-# By source
-Counter(r['source'] for r in fs.getData(flareType='x', timerange='2024'))
-# {'SSW': 51, 'NOAA': 54, 'NCEI': 52}
-
-# By year
-x_flares = fs.getData(source='NOAA', flareType='x', timerange=('2020', '2025'))
-sorted(Counter(r['begin_time'][:4] for r in x_flares).items())
-# [('2021', 2), ('2022', 7), ('2023', 13), ('2024', 54), ('2025', 18)]
+march_x = fs.getData(timerange='2015-03', flareType='X')
+dict(sorted(Counter(r['source'] for r in march_x).items()))   # {'NCEI': 3, 'NOAA': 1, 'SSW': 1}
 ```
 
-### Find the biggest flare
-
-```python
-# Within one family, the number after the letter is enough
-max(fs.getData(flareType='x', source='NOAA'), key=lambda r: float(r['goes_class'][1:]))
-# {'source': 'NOAA', 'begin_time': '2001-04-02T21:32:00', ..., 'goes_class': 'X20.0', 'active_region': 9393}
-
-# Across families, rank the letter first (A < B < C < M < X)
-def strength(r):
-    return 'ABCMX'.index(r['goes_class'][0]), float(r['goes_class'][1:] or 0)
-
-max(fs.getData(activeRegion=3664), key=strength)
-# {'source': 'SSW', 'begin_time': '2024-05-14T16:46:00', ..., 'goes_class': 'X8.7', 'active_region': 3664}
-```
-
-### Combine several families
-
-`flareType` takes one family per call, so combine calls and re-sort:
-
-```python
-m_and_x = fs.getData(timerange='202405', flareType='m') + fs.getData(timerange='202405', flareType='x')
-m_and_x.sort(key=lambda r: r['begin_time'])
-```
-
-### Flare duration
-
-```python
-from datetime import datetime
-
-def duration_minutes(r):
-    if r['end_time'] is None:
-        return None
-    begin = datetime.fromisoformat(r['begin_time'])
-    end = datetime.fromisoformat(r['end_time'])
-    return (end - begin).total_seconds() / 60
-
-flare = fs.getData(source='NOAA', GOESclass='X8.7', timerange='2024')[0]
-duration_minutes(flare)    # 16.0
-```
-
-### Compare the catalogs side by side
-
-Group rows by begin time to see where SSW, NOAA and NCEI agree:
-
-```python
-from collections import defaultdict
-
-by_start = defaultdict(dict)
-for r in fs.getData(flareType='x', timerange='202405'):
-    by_start[r['begin_time']][r['source']] = r['goes_class']
-
-for start, classes in by_start.items():
-    print(start, classes)
-```
-
-```
-2024-05-03T02:11:00 {'SSW': 'X1.7', 'NOAA': 'X1.6', 'NCEI': 'X1.6'}
-2024-05-05T05:47:00 {'SSW': 'X1.3', 'NOAA': 'X1.3', 'NCEI': 'X1.3'}
-2024-05-05T11:41:00 {'SSW': 'X1.3', 'NOAA': 'X1.2', 'NCEI': 'X1.2'}
-2024-05-06T05:38:00 {'SSW': 'X4.5', 'NOAA': 'X4.5', 'NCEI': 'X4.4'}
-...
-```
-
-```python
-# Flares where the catalogs give different classes (10 of the 23 start times in May 2024)
-{start: c for start, c in by_start.items() if len(set(c.values())) > 1}
-```
-
-This pairs flares only when the sources give the *exact same* begin
-time. They sometimes differ by a minute or more (NCEI began one X1.0 on
-2024-05-08 at 21:07, a minute before SSW and NOAA), so a flare that shows
-up under one source only may still be in the others with a slightly
-different time.
-
-### Save to CSV
-
-```python
-import csv
-
-results = fs.getData(flareType='x', timerange='2024')
-with open('x_flares_2024.csv', 'w', newline='') as f:
-    writer = csv.DictWriter(f, fieldnames=results[0].keys())
-    writer.writeheader()
-    writer.writerows(results)
-```
-
-```
-source,begin_time,peak_time,end_time,goes_class,active_region
-SSW,2024-02-09T12:53:00,2024-02-09T13:14:00,2024-02-09T13:31:00,X3.4,3575
-NOAA,2024-02-09T12:53:00,2024-02-09T13:14:00,2024-02-09T13:32:00,X3.3,3575
-...
-```
-
-### Use with pandas
-
-pandas isn't required, but if you have it, any result becomes a table:
-
-```python
-import pandas as pd
-
-df = pd.DataFrame(fs.getData(flareType='x', timerange='2024'))
-df['begin_time'] = pd.to_datetime(df['begin_time'])
-df.to_csv('x_flares_2024.csv', index=False)
-```
-
-## Filters
-
-`getData(source=None, timerange=None, flareType=None, GOESclass=None, activeRegion=None)`
-
-| Parameter | What it filters | Examples |
-|---|---|---|
-| `source` | Which catalog | `'NOAA'`, `'SSW'`, `'NCEI'` (after an [update](#updating-the-data)), `['NOAA', 'SSW']` (a list, tuple or set) |
-| `timerange` | When the flare began | `'2024'`, `'202405'`, `'20240514'`, `'2024-05-14'`, `('20240501', '20240531')` |
-| `flareType` | Class family | `'a'`, `'b'`, `'c'`, `'m'`, `'x'` (or uppercase) |
-| `GOESclass` | Family, class bin, or exact class | `'X'`, `'X1'`, `'X1.0'`, `'C1.23'` |
-| `activeRegion` | NOAA active region | `13664`, `'3664'`, `'AR13664'` |
-
-- Every filter is optional. With none, you get every row in the database.
-- Filters combine with AND: a flare must pass all of them.
-- Text is case-insensitive and extra spaces are ignored (`' noaa '` works).
-- Filters that can't both be true, like `flareType='m'` with
-  `GOESclass='X1'`, return `[]`, not an error.
-- Values that don't make sense raise `ValueError` (see [Errors](#errors)).
-
-### `timerange`
-
-| You pass | It means |
-|---|---|
-| `'2024'` | All of 2024 |
-| `'202405'`, `'2024-05'` or `'2024/05'` | All of May 2024 |
-| `'20240514'`, `'2024-05-14'` or `'2024/05/14'` | All of that day |
-| `datetime.date(2024, 5, 14)` | All of that day |
-| `datetime.datetime(2024, 5, 14, 12, 0)` | That exact minute |
-| `(start, end)` using any of the above | From the start of `start` to the end of `end` |
-
-So `('202405', '202406')` is May 1 00:00 through June 30 23:59:59, and
-`(datetime(2024, 5, 14, 12), datetime(2024, 5, 14, 18))` is a six-hour
-window. Timezone-aware datetimes are converted to UTC; plain ones are
-treated as UTC.
-
-**A flare matches if it _began_ inside the range.** A flare that began at
-23:50 on May 13 and peaked on May 14 is not in `timerange='20240514'`.
-
-Impossible dates (`'20240231'`), a start after the end, and anything that
-isn't a date (`20240514` as an int, `'20240514 1200'`) raise `ValueError`.
-
-### `GOESclass`
-
-| You pass | It matches |
-|---|---|
-| `'X'` | The whole X family (same as `flareType='x'`) |
-| `'X1'` | The X1 bin: X1.0, X1.1 … X1.9 |
-| `'X10'` | X10.0 … X10.9 |
-| `'X1.0'` | Exactly X1.0, including old NOAA records written `X1` |
-| `'C1.2'` | C1.2, and two-decimal NOAA classes that round to it (`C1.17`, `C1.21`) |
-| `'C1.23'` | Exactly C1.23 |
-
-Classes are matched at the precision you type. `'X1,0'` (comma) works too.
-
-### `activeRegion`
-
-NOAA started reusing 4-digit region numbers in 2002, so region 13664 is
-often written 3664. Both sources are stored as the 4-digit number, and the
-filter accepts either: `13664`, `3664`, `'13664'`, `'AR3664'`, `'ar 13664'`.
-Flares without a recorded region (`active_region` is `None`) never match.
-
-## What you get back
-
-A list of dicts, sorted by `begin_time`:
-
-```python
-{
-    'source': 'SSW',                   # 'SSW', 'NOAA' or 'NCEI'
-    'begin_time': '2015-08-05T21:26:00',  # UTC
-    'peak_time': '2015-08-05T21:29:00',   # UTC, or None
-    'end_time': '2015-08-05T21:29:00',    # UTC, or None
-    'goes_class': 'B7.1',                 # always 'X1.0' style, see below
-    'active_region': 2396,                # 4-digit NOAA number, or None
-}
-```
-
-Times are ISO strings, so they sort and compare correctly as text. Use
-`datetime.fromisoformat(r['begin_time'])` to get a `datetime`. When a peak
-or end time falls after midnight, it's already on the next day's date.
-
-The same flare usually appears twice, once per source. The sources can
-differ slightly on class or times (on 2024-05-10 at 06:27, NOAA says X3.9
-and SSW says X4.0), so each row is kept as its source reported it.
-
-## API reference
-
-Everything below is available after `import flare_record as fs`.
-
-| Name | What it does |
-|---|---|
-| `getData(...)` | Query the database. See [Filters](#filters). |
-| `build_database(events_json_path, noaa_data_dir, output_path=None, ncei_csv_path=None)` | Build the database from source files |
-| `download_database(url, output_path=None)` | Download a pre-built database file |
-| `update_database(sources=None, output_path=None)` | Bring the database up to date from the sources |
-| `get_database_info()` | Describe the database: version, snapshot date, dataset identifier, per-source counts and update times |
-| `FlareDatabaseError` | Base class for database errors |
-| `FlareDatabaseNotFoundError` | No database file at the path |
-| `FlareDatabaseInvalidError` | File exists but can't be used |
-| `__version__` | Package version, e.g. `'1.0.0'` |
-
-Plus two terminal commands, `flare-record-build` and `flare-record-update`.
-
-### `getData(source=None, timerange=None, flareType=None, GOESclass=None, activeRegion=None)`
-
-Returns a list of dicts sorted by begin time (see
-[What you get back](#what-you-get-back)). Every argument is optional; see
-[Filters](#filters) for what each one accepts. Raises `ValueError` for an
-unusable filter value and `FlareDatabaseError` if the database is missing
-or broken.
-
-### `build_database(events_json_path, noaa_data_dir, output_path=None, ncei_csv_path=None)`
-
-Python version of `flare-record-build`. Reads the SSW `events.json` and
-the folder of NOAA `YYYYMMDDevents.txt` files, writes a fresh database, and
-returns its path. Any database already at that path is deleted first.
-`ncei_csv_path` (optional) adds the flares of an NCEI science-quality report as source `'NCEI'`.
-
-```python
-fs.build_database('data/events.json', 'data/noaa_data')
-# PosixPath('/Users/you/.flare_record/flares.db')
-```
-
-`output_path` writes somewhere other than the default, which is handy for
-keeping a second copy, e.g. a snapshot before the source data changes:
-
-```python
-fs.build_database('data/events.json', 'data/noaa_data', output_path='flares-2026-10.db')
-```
-
-To query a copy like that, see [Configuration](#configuration).
-
-### `download_database(url, output_path=None)`
-
-Downloads a pre-built `flares.db` file from `url` to the default database
-location (or `output_path`) and returns its path, so you can skip the build
-step and don't need the source data.
-
-```python
-fs.download_database('https://example.com/flares.db')
-```
-
-A snapshot already ships with the package, so you only need this for a database
-hosted somewhere else.
-The download replaces any database already at that path. The file isn't
-checked during download, but the next `getData()` call checks it and raises
-`FlareDatabaseInvalidError` if the download was incomplete or wasn't a
-database.
-
-### `update_database(sources=None, output_path=None, since=None)`
-
-Python version of `flare-record-update`; see
-[Updating the data](#updating-the-data). `sources` is `'SSW'`, `'NOAA'`,
-`'NCEI'` or a list of them (case doesn't matter); leave it out for all three.
-`since` (a date such as `'20240514'` or `'2024-05-14'`) makes the SSW update
-re-read its archive from that date; it raises `ValueError` if `sources` doesn't
-include SSW. Returns `{source: {'added': n}}`, or `{source: {'error': message}}` for a
-source that failed, where `n` is the net change in that source's rows.
-Raises `ValueError` for an unknown source and `FlareDatabaseError` if the
-database is missing or broken.
-
-### `get_database_info()`
-
-Returns a dict describing the database `getData()` reads (the one `FLARE_RECORD_DB` names,
-else `~/.flare_record/flares.db`); fields are defined in
-[Identifying your data](#identifying-your-data). Changes nothing in the database, works on
-read-only files, and raises the same errors as `getData()` for a missing or broken one.
-Everything in it is read in one SQLite transaction, so the counts, dates and identifier
-always describe the same state of the file, even if an update runs at the same moment.
-
-### `flare-record-build`
-
-Terminal command that calls `build_database()` with paths taken from
-environment variables, or `data/events.json` and `data/noaa_data` in the
-current folder. Takes no arguments. See [Configuration](#configuration).
-If `FLARE_RECORD_NCEI_CSV` is set, or `data/goes_sciquality/` holds an NCEI
-report, its flares are added too.
-
-### `flare-record-update`
-
-Terminal command that calls `update_database()`; `--source` limits it to the
-sources named, and `--since YYYYMMDD` re-reads SSW's archive from a date. See [Updating the data](#updating-the-data).
-
-## How it works
-
-```
- snapshot inside the package ──copied on first use──┐
-                                                    ├──> ~/.flare_record/flares.db ──> getData(...) ──> list of dicts
- SSW, NOAA, NCEI ──> flare-record-update ─────────┘    SQLite, one table             filter with SQL
-   (new flares only, when you type it)                                                  (every query)
-```
-
-The package ships with a snapshot of the database. The first query copies it to your own
-`~/.flare_record/flares.db`, and `flare-record-update` adds newer flares to that copy.
-The snapshot is built by the steps below, from the dashboard's data
-(`data/events.json`, `data/noaa_data/*.txt`, `data/goes_sciquality/`), and
-`flare-record-build` runs them again if you want a database from source data.
-
-**Build step** (`flare-record-build`, code in `src/flare_record/setup.py`; this is how the shipped snapshot is made):
-
-1. Reads every SSW event from `data/events.json` and every `XRA` (X-ray
-   flare) line from the `data/noaa_data/YYYYMMDDevents.txt` files. Other
-   files in that folder are ignored.
-2. Cleans each row:
-   - Classes are rewritten in one format: `X1` becomes `X1.0`, `C6,2`
-     becomes `C6.2`, `a3.7` becomes `A3.7`. Two-decimal classes keep both
-     decimals (`C1.23`). The number is also stored separately so class
-     bins can be searched as numbers.
-   - NOAA times with a qualifier letter (`B1800` = began before 18:00,
-     `A` = after, `U` = uncertain) keep the time and drop the letter.
-   - Peak and end times earlier than the begin time are moved to the next day.
-   - Region numbers are reduced to 4 digits.
-   - Rows without a readable class or begin time are skipped.
-3. Drops rows that are identical in every column (some NOAA files repeat
-   a line).
-4. Writes everything to a fresh SQLite file with one `flares` table and
-   indexes on source, begin time, class, family and region.
-
-**Query step** (`getData`, code in `src/flare_record/query.py`):
-
-1. Checks each filter and turns it into a SQL condition, e.g.
-   `GOESclass='X1'` becomes `goes_family = 'X' AND goes_magnitude >= 1 AND goes_magnitude < 2`.
-2. Checks that the database file exists and has the right table and
-   columns (`src/flare_record/db.py`).
-3. Runs one query with all conditions joined by AND and returns the rows as
-   dicts. Values are passed as SQL parameters, never pasted into the query.
-
-**Files:**
-
-```
-flare-record/
-├── pyproject.toml
-├── README.md
-├── LICENSE.txt
-├── src/
-│   └── flare_record/        the package (what `import flare_record` loads)
-│       ├── __init__.py          what `import flare_record` exposes
-│       ├── query.py             getData() and filter checks
-│       ├── setup.py             build_database(), download_database(), flare-record-build
-│       ├── update.py            update_database(), flare-record-update
-│       ├── metadata.py          get_database_info(); the metadata table and the dataset identifier
-│       ├── dedupe.py            merges SSW entries that list one flare twice
-│       ├── db.py                finds and validates the database file; copies the shipped snapshot
-│       ├── exceptions.py        FlareDatabaseNotFoundError, FlareDatabaseInvalidError
-│       └── data/flares.db       the snapshot that ships with the package
-├── tests/                   test_query.py, test_update.py, test_dedupe.py, test_bundled.py, test_database_info.py, test_rename.py
-└── docs/how-it-works.svg    the diagram at the top
-```
-
-## Notes on the data
-
-The snapshot that ships with the package, built on 2026-11-17:
+| Peak time (UTC) | SSW | NOAA | NCEI |
+|---|---|---|---|
+| 2015-03-03 01:35 | M8.2 | M8.2 | X1.1 |
+| 2015-03-07 22:22 | M9.2 | M9.2 | X1.3 |
+| 2015-03-11 16:22 (NCEI: 16:21) | X2.1 | X2.1 | X3.1 |
+
+The calibration convention is not the only reason catalogs disagree. They also differ in event
+detection, start and end times, region assignment and duplicate entries, and the class ratios
+of individual flares are not exactly 1/0.7 (X2.1 and X3.1 above). The catalogs are not
+independent observations either: all three are derived from GOES XRS measurements, and SSW
+closely follows SWPC. For historical or threshold-based studies, especially across December
+2019, use one catalog consistently or convert classes explicitly, and state which you did.
+
+### Timestamps and durations
+
+**End and peak dates are inferred for SSW and NOAA.** NCEI gives a full date and time for the
+start, peak and end. SSW gives a full date only for the start, and NOAA only the date of the
+daily report; their peak and end times are clock times. Flare Record places each clock time on
+the start's date and moves it to the next day when it is earlier than the start time, assuming
+the flare crossed midnight. A time equal to the start time stays on the same day. Durations are
+not capped, so an end time a few minutes before the start time becomes an end almost 24 hours
+later. Ends fall on a later date than the start in 792 SSW and 719 NOAA records (and in 887 NCEI
+records, from NCEI's own dates).
+
+**Unusual timestamps** in the bundled snapshot:
 
 | | SSW | NOAA | NCEI |
 |---|---|---|---|
-| Rows | 50,579 | 56,804 | 82,173 |
+| More than 6 hours from `begin_time` to `end_time` | 45 | 34 | 0 |
+| ... of which the end date was inferred as the next day | 16 | 15 | – |
+| `peak_time` later than `end_time` | 19 | 11 | 0 |
+| `begin_time` equal to `end_time` | 12 | 4 | 0 |
+
+- **Long durations** reach 1,360 minutes in SSW and NOAA; NCEI's longest is 238 minutes. Some
+  are plausible long-duration flares, such as the M1.7 of 2012-07-17 from 12:03 to 19:04 (one
+  day, in both catalogs). Others look like a start or end time recorded wrongly upstream, such
+  as the B4.5 of 2020-04-07, listed in both catalogs with start 01:46, peak 01:59 and end 00:26,
+  which becomes a 22.7-hour flare. SSW and NOAA give identical start and end times for 13 of the
+  long records, so their agreement is not independent confirmation.
+- **Peak after end** comes from the sources: either the peak is later than the end on the same
+  day, or the peak clock time is earlier than the start (and so moved to the next day) while the
+  end time is not.
+- **End equal to start**: 11 of the 12 SSW records have a later peak, so their end time is
+  probably a placeholder.
+
+These records match the source files they came from, and some long records are real flares, so
+they are kept unchanged. For duration analyses, check that the peak lies between start and end,
+decide how to treat ends inferred across midnight, and examine long durations individually
+rather than applying a fixed cutoff:
+
+```python
+def ordered(r):
+    """True if begin <= peak <= end, for the times that are given (ISO strings sort by time)."""
+    times = [t for t in (r['begin_time'], r['peak_time'], r['end_time']) if t is not None]
+    return times == sorted(times)
+
+len([r for r in fs.getData(source='SSW') if not ordered(r)])   # 19
+```
+
+### Other source characteristics
+
+| | SSW | NOAA | NCEI |
+|---|---|---|---|
+| Records | 50,579 | 56,804 | 82,173 |
 | First flare | 2002-09-26 | 1996-07-31 | 1995-01-03 |
 | Last flare | 2026-11-16 | 2026-11-16 | 2026-11-15 |
-| Rows with no active region | about 11,300 | about 15,500 | about 44,800 |
+| Records with no active region | about 11,300 | about 15,500 | about 44,800 |
 
-Things that can look surprising:
+- **Class formats.** NOAA reports from 1997–2002 sometimes write `X1`, `C1.23` or `C6,2`, and
+  SSW wrote some 2006–2009 A-class flares in lowercase (`a3.7`). They are stored as `X1.0`,
+  `C1.23`, `C6.2` and `A3.7`.
+- **Missing magnitudes.** On 1999-12-21 NOAA recorded three flares as just `C`; only
+  `flareType='c'` or `GOESclass='C'` finds them.
+- **Classes below 1**, such as `C0.9`, appear as the sources report them. `GOESclass='C'`
+  includes `C0.9`; `GOESclass='C1'` does not.
+- **Near-duplicate NOAA rows.** NOAA sometimes lists one flare twice with slightly different
+  details (for example AR 13664, X1.0 at 2024-05-08 21:08). Only rows identical in every column
+  are removed, so both are kept.
 
-- **Old NOAA class formats.** NOAA reports from 1997–2002 sometimes write
-  `X1`, `C1.23` or `C6,2`. They're stored as `X1.0`, `C1.23` and `C6.2`.
-- **Three NOAA flares have no magnitude.** On 1999-12-21 NOAA recorded
-  three flares as just `C`. Only `flareType='c'` or `GOESclass='C'` finds them.
-- **Some classes are below 1**, like `C0.9` or `M0.9`, and one NOAA
-  flare on 2019-08-18 is `A0.0`. That's what the source files say.
-  `GOESclass='C'` includes `C0.9`; `GOESclass='C1'` does not.
-- **Near-duplicate NOAA rows.** NOAA sometimes lists the same flare twice
-  with slightly different details: one line missing the active region, start
-  times a minute or more apart, or different end times (e.g. AR 13664, X1.0
-  at 2024-05-08 21:08). Only rows identical in every column are removed, so
-  both stay, kept as NOAA published them. In the October 2026 data that is 21
-  flares out of about 56,500 (0.04%) that share a class and peak time and
-  whose regions agree or are missing on one line.
-- **Lowercase SSW classes.** SSW wrote some 2006–2009 A-class flares
-  in lowercase (`a3.7`). They're included as `A3.7`.
+## Building and downloading databases
+
+Most users only need the bundled snapshot and `flare-record-update`. A database can also be
+built from source files or downloaded.
+
+**Building.** `flare-record-build` and `build_database()` build a new database from SSW's
+`events.json`, a folder of NOAA `YYYYMMDDevents.txt` reports and, optionally, an NCEI report
+CSV. These files are kept in the
+[`solar-events-dashboard`](https://github.com/thumybanh/solar-events-dashboard) repository;
+run the command from its root, or set the paths (see [Configuration](#configuration)). A build
+replaces the database at the output path, including any updates made to it.
+
+**Downloading.** `download_database(url)` downloads a pre-built database file. The file must be
+a complete SQLite database that passes SQLite's integrity check and has a `flares` table with
+the required columns and at least one row; HTML or JSON pages, empty, truncated or corrupted
+files are rejected. These checks show that the file is a usable flare database, not where it
+came from or that its records are correct, so download only from sources you trust and compare
+`dataset_id` with the publisher's value if one is given.
+
+**Safe replacement.** A build or download never writes into an existing database. The new
+database is written to a temporary file (`.<name>.<random>.tmp`) in the same folder, checked,
+and then moved over the old file in one atomic `os.replace()` step. If any step fails, the
+temporary file is removed and the existing database is left byte-for-byte unchanged; where there
+was no database, nothing is created. A replaced file keeps its permissions, and if the output
+path is a symbolic link, the file it points to is replaced. To keep the old database, write to a
+different `output_path`. A process killed outright may leave a `.tmp` file behind, which is
+never read as a database and can be deleted.
+
+**Concurrent access.** Builds, downloads and updates of the same database take turns: each
+holds an operating-system lock on an empty file beside the database (`flares.db.lock`; `flock`
+on Linux and macOS, `msvcrt.locking` on Windows). This keeps an update's records from being lost
+when another process replaces the file.
+
+- An operation that finds another one writing to the same file waits up to 30 seconds, then
+  raises its usual error without changing anything.
+- The lock is released when the process ends, even if it crashes or is killed, so it never
+  goes stale. The lock file itself remains; do not delete it while an operation is running.
+- Queries never wait. An ordinary query takes no lock and writes nothing. Two writes a query can
+  make are coordinated as well: converting a database from an earlier version that still labels
+  SSW as `LMSAL` (skipped while another operation holds the lock, and retried by a later query),
+  and the first-use copy of the bundled snapshot, which never overwrites an existing database.
+- A build or download is also refused while a SQLite `-journal`, `-wal` or `-shm` file exists
+  beside the database, which indicates that another program is writing to it or stopped while
+  writing.
+- The lock coordinates Flare Record's own operations, not other programs. On network file
+  systems, whether it is enforced depends on the server. On a file system without file locking,
+  operations that need the lock raise an error explaining this.
+
+## API reference
+
+The package exposes five functions:
+
+| Function | Purpose |
+|---|---|
+| `getData(source=None, timerange=None, flareType=None, GOESclass=None, activeRegion=None)` | Query the database; see [Querying](#querying) and [What getData returns](#what-getdata-returns). |
+| `update_database(sources=None, output_path=None, since=None)` | Add newly published flares from SSW, NOAA and/or NCEI; see [Updating the data](#updating-the-data). |
+| `get_database_info()` | Describe the database `getData()` reads; see [Identifying your data](#identifying-your-data). |
+| `build_database(events_json_path, noaa_data_dir, output_path=None, ncei_csv_path=None)` | Build a database from source files and return its path. |
+| `download_database(url, output_path=None)` | Download a pre-built database and return its path. |
+
+- **`getData`** raises `ValueError` for an unusable filter value and `FlareDatabaseError` if the
+  database is missing or invalid.
+- **`update_database`**: `sources` is `'SSW'`, `'NOAA'`, `'NCEI'` or a list of them (all three
+  by default; `'LMSAL'` is accepted for SSW). `since` (for example `'2024-01-01'`) makes the SSW
+  update re-read its archive from that date and requires SSW among the sources. It returns
+  `{source: {'added': n}}`, where `n` is the net change in that catalog's rows, or
+  `{source: {'error': message}}` for a catalog that failed. It raises `ValueError` for an
+  unknown source and `FlareDatabaseError` if the database is missing or invalid or another
+  operation keeps it locked.
+- **`get_database_info`** changes nothing in the database, works on read-only files, and reads
+  all values in one transaction, so they always describe the same state of the file.
+- **`build_database`** writes to `output_path`, by default the database `getData()` reads.
+  `ncei_csv_path` adds an NCEI report's flares as source `'NCEI'`. Lines in the input files that
+  cannot be read as a flare are skipped. It raises `FlareDatabaseBuildError` if an input is
+  missing or cannot be read, if no flare is read at all, or if the new database cannot be
+  written, checked or moved into place.
+- **`download_database`** writes to `output_path`, by default the database `getData()` reads,
+  and raises `FlareDatabaseDownloadError` for HTTP errors, timeouts, network failures, invalid
+  files or a failed replacement.
+
+Command-line tools:
+
+| Command | Purpose |
+|---|---|
+| `flare-record-update [--source SOURCE ...] [--since YYYYMMDD]` | Calls `update_database()`. Exits with status 1 if a catalog failed. |
+| `flare-record-build` | Calls `build_database()` with paths from environment variables or `data/` in the current folder. Takes no arguments. Prints a one-line error and exits with status 1 if the build fails. |
+
+`flare_record.__version__` gives the package version.
 
 ## Configuration
 
 | Environment variable | Used by | Default |
 |---|---|---|
-| `FLARE_RECORD_DB` | `getData()`, `update_database()`, `flare-record-build`, and `build_database()` / `download_database()` when no `output_path` is given. When set, the shipped snapshot is not copied there, so the file must already exist | `~/.flare_record/flares.db` |
-| `FLARE_RECORD_EVENTS_JSON` | `flare-record-build` | `data/events.json` under the current folder |
-| `FLARE_RECORD_NOAA_DIR` | `flare-record-build` | `data/noaa_data` under the current folder |
-| `FLARE_RECORD_NCEI_CSV` | `flare-record-build` | the newest report in `data/goes_sciquality/`, if there is one |
+| `FLARE_RECORD_DB` | `getData()`, `get_database_info()`, `update_database()`, and `build_database()` / `download_database()` when no `output_path` is given. The bundled snapshot is not copied to this path, so the file must already exist. | `~/.flare_record/flares.db` |
+| `FLARE_RECORD_EVENTS_JSON` | `flare-record-build` | `data/events.json` |
+| `FLARE_RECORD_NOAA_DIR` | `flare-record-build` | `data/noaa_data` |
+| `FLARE_RECORD_NCEI_CSV` | `flare-record-build` | the newest report in `data/goes_sciquality/`, if any |
 
-To build from outside the repo root:
-
-```bash
-FLARE_RECORD_EVENTS_JSON=/path/to/events.json \
-FLARE_RECORD_NOAA_DIR=/path/to/noaa_data \
-flare-record-build
-```
-
-To keep the database somewhere else (`~` works):
-
-```bash
-export FLARE_RECORD_DB=~/data/flares.db
-```
-
-`getData()` reads `FLARE_RECORD_DB` on every call, so you can switch
-databases from inside Python:
+`getData()` reads `FLARE_RECORD_DB` on every call, so you can switch databases inside Python:
 
 ```python
 import os
 
-os.environ['FLARE_RECORD_DB'] = 'flares-2026-10.db'
-len(fs.getData())               # rows in the snapshot
-del os.environ['FLARE_RECORD_DB']
-len(fs.getData())               # back to ~/.flare_record/flares.db
+os.environ['FLARE_RECORD_DB'] = 'my-study.db'
 ```
-
-From Python, `fs.build_database('data/events.json', 'data/noaa_data')` does the
-same as the command and returns the path it wrote (see
-[API reference](#api-reference)).
 
 ## Errors
 
-Database problems raise errors that include the fix:
+All database errors derive from `FlareDatabaseError`, so catching it handles any of them:
+
+| Exception | Raised when |
+|---|---|
+| `FlareDatabaseError` | Base class. Also raised by `update_database()` when the database cannot be converted or is locked by another operation. |
+| `FlareDatabaseNotFoundError` | There is no database file at the path. |
+| `FlareDatabaseInvalidError` | The file exists but is not a usable flare database. Has `path` and `reason` attributes. |
+| `FlareDatabaseBuildError` | `build_database()` failed. A missing input also raises it as a `FileNotFoundError`. |
+| `FlareDatabaseDownloadError` | `download_database()` failed. |
 
 ```python
 import flare_record as fs
 
 try:
-    results = fs.getData(source='NOAA')
-except fs.FlareDatabaseNotFoundError:
-    ...  # no database yet: run flare-record-build
-except fs.FlareDatabaseInvalidError:
-    ...  # database is a folder, empty, corrupted, or from an older version: rebuild it
+    fs.download_database('https://example.com/flares.db')
+except fs.FlareDatabaseDownloadError as e:
+    print(e)            # what went wrong, ending with "The existing database at ... was not changed."
+    print(e.__cause__)  # the underlying error (for example an httpx exception), if there was one
 ```
 
-Both inherit from `fs.FlareDatabaseError`, so you can catch that one to
-handle any database problem.
+When `build_database()` or `download_database()` fails, the existing database is unchanged and
+the message ends with `The existing database at ... was not changed.` or
+`Nothing was written to ...`. `FlareDatabaseInvalidError` messages give the reason:
 
 | Problem | Message says |
 |---|---|
-| No file at the path | `No flare database found at ...` |
 | Path is a folder | `it is a directory, not a database file` |
 | Empty file | `the file is empty (0 bytes), possibly an interrupted build or download` |
 | Not a SQLite file | `not a valid SQLite file` |
 | SQLite file, but not a flare database | `missing the 'flares' table` |
-| Built by an older version | `missing columns: [...]` — rebuild with `flare-record-build` |
+| Required columns missing | `missing columns: [...]` |
 | Table has no rows | `the flares table is empty` |
 
-A value `getData()` can't use raises `ValueError` saying what it expected,
-instead of quietly returning an empty list:
+A filter value `getData()` cannot use raises `ValueError` stating what it expected, for example:
 
 ```
-getData(timerange='2024-02-30')
-    ValueError: timerange date '2024-02-30' is not a real date
-getData(timerange=('20240515', '20240501'))
-    ValueError: timerange start '20240515' is after end '20240501'
-getData(GOESclass='Z9')
-    ValueError: GOESclass must look like 'X', 'X1' or 'X1.5', got 'Z9'
-getData(source='GOES')
-    ValueError: source must be one of ['NCEI', 'NOAA', 'SSW'] or a list of them, got 'GOES'
-getData(activeRegion='abc')
-    ValueError: activeRegion must be a region number like 13664 or 'AR3664', got 'abc'
-getData(flareType='z')
-    ValueError: flareType must be one of ['A', 'B', 'C', 'M', 'X'], got 'z'
-getData(timerange=20240514)
-    ValueError: timerange dates must look like '2024', '202405', '20240514' or '2024-05-14', or be a date/datetime, got 20240514
-getData(timerange=('2024',))
-    ValueError: timerange must be one date or a (start, end) pair, got 1 items: ('2024',)
+getData(timerange='2024-02-30')   ValueError: timerange date '2024-02-30' is not a real date
+getData(GOESclass='Z9')           ValueError: GOESclass must look like 'X', 'X1' or 'X1.5', got 'Z9'
+getData(source='GOES')            ValueError: source must be one of ['NCEI', 'NOAA', 'SSW'] or a list of them, got 'GOES'
+```
+
+## How it works
+
+The bundled snapshot is copied to `~/.flare_record/flares.db` on first use, and
+`flare-record-update` adds newer flares to that copy. The snapshot itself is made by the build
+step:
+
+1. Read every SSW event from `events.json`, every `XRA` (X-ray flare) line from the NOAA daily
+   reports, and every row of the NCEI report.
+2. Normalize each record: classes are written in one format (`X1` becomes `X1.0`, `C6,2`
+   becomes `C6.2`); NOAA time qualifiers (`B`, `A`, `U`) are dropped; peak and end clock times
+   are dated as described in [Timestamps and durations](#timestamps-and-durations); region
+   numbers are reduced to 4 digits; rows without a readable class or begin time are skipped;
+   SSW entries listed twice are merged.
+3. Drop rows identical in every column.
+4. Write one indexed `flares` table and a small metadata table to a new SQLite file, check it,
+   and move it into place.
+
+`getData()` validates each filter, turns all of them into one parameterized SQL query, and
+returns the rows as dicts.
+
+```
+flare-record/
+├── src/flare_record/
+│   ├── __init__.py       the public API
+│   ├── query.py          getData() and filter validation
+│   ├── update.py         update_database(), flare-record-update
+│   ├── setup.py          build_database(), download_database(), flare-record-build
+│   ├── metadata.py       get_database_info() and the dataset identifier
+│   ├── db.py             locating, validating and initializing the database
+│   ├── dedupe.py         merging duplicate SSW entries
+│   ├── _lock.py          the cross-process write lock
+│   ├── exceptions.py     the exception classes
+│   └── data/flares.db    the bundled snapshot
+├── tests/
+├── .github/workflows/tests.yml
+├── CITATION.cff
+└── CONTRIBUTING.md
 ```
 
 ## Tests
-
-From the repo root:
 
 ```bash
 pip install -e ".[test]"
 pytest
 ```
 
-```
-226 passed in 4.1s
-```
+The suite has 362 tests. Most build small temporary databases from synthetic SSW, NOAA and NCEI
+files in the real formats; no test touches the network or your own database. Three tests check
+known flares in the database at `~/.flare_record/flares.db` and are skipped if it does not
+exist. `test_safe_replace.py` makes builds and downloads fail in every way it can and checks
+that the existing database is unchanged; `test_db_lock.py` runs builds, updates and lock holders
+in separate processes.
 
-Most tests build a small throwaway database from made-up SSW and NOAA
-files in the real formats, so they also test the build step. Three tests
-check known flares in your real database and are skipped if
-`~/.flare_record/flares.db` doesn't exist.
+The GitHub Actions workflow runs the suite on Python 3.9 to 3.13 on Linux, runs the locking
+tests on Windows, builds the wheel and source distribution, checks that both contain the bundled
+database, and installs the wheel outside the source tree.
+
+## Citation
+
+If you use Flare Record in your research, please cite it using the metadata in
+[CITATION.cff](CITATION.cff) (GitHub's "Cite this repository" button reads this file), and
+report the `package_version`, `snapshot_date` and `dataset_id` of the data you used (see
+[Identifying your data](#identifying-your-data)).
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-Flare Record is distributed under the MIT License.
-See [LICENSE.txt](LICENSE.txt) for details.
-
-Solar flare records obtained from SSW, NOAA/SWPC
-and NOAA/NCEI remain subject to their respective
-providers' terms and attribution requirements.
+MIT; see [LICENSE.txt](LICENSE.txt).

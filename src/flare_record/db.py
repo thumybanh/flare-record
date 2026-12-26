@@ -10,12 +10,14 @@ single-file operation.
 """
 
 import os 
+import secrets
 import shutil
 import sqlite3
 from pathlib import Path
 
 
-from .exceptions import FlareDatabaseInvalidError, FlareDatabaseNotFoundError
+from ._lock import write_lock
+from .exceptions import FlareDatabaseError, FlareDatabaseInvalidError, FlareDatabaseNotFoundError
 
 DEFAULT_DB_PATH = Path.home() / ".flare_record" / "flares.db"
 # a snapshot of the database that ships inside the package, so there is something to query and update at once
@@ -44,9 +46,32 @@ def install_bundled_database(path):
         return
     path.parent.mkdir(parents=True, exist_ok=True)
     print(f"Copying the database that ships with flare_record to {path} (update it with flare-record-update)")
-    part = path.with_name(path.name + ".part")   # a half-copied file must never look like a database
-    shutil.copyfile(BUNDLED_DB_PATH, part)
-    os.replace(part, path)
+    # a half-copied file must never look like a database; a unique name, so two processes copying at once
+    # (say, parallel jobs on a fresh install) never write into the same file
+    part = path.with_name(f".{path.name}.{secrets.token_hex(8)}.part")
+    try:
+        shutil.copyfile(BUNDLED_DB_PATH, part)
+        try:
+            # unlike os.replace, os.link never overwrites: a database another process built, downloaded or
+            # copied there meanwhile is kept
+            os.link(part, path)
+        except FileExistsError:
+            pass
+        except (OSError, AttributeError):   # a file system (or platform) without hard links
+            _replace_if_absent(part, path)
+    finally:
+        try:
+            os.remove(part)
+        except OSError:
+            pass   # already moved into place
+
+def _replace_if_absent(part, path):
+    # Without os.link, "move it into place unless something is there" takes two steps; the write lock
+    # keeps builds, downloads, updates and other first uses from slipping in between them.
+    with write_lock(path, FlareDatabaseError,
+                    f"The shipped database was not copied to {path}; nothing there was changed."):
+        if not path.exists():
+            os.replace(part, path)
 
 def validate_database(path):
     if not path.exists(): 
@@ -152,8 +177,21 @@ def connect():
     path = get_db_path()
     install_bundled_database(path)
     validate_database(path)
-    try:
-        migrate_source_names(path)
-    except sqlite3.OperationalError:
-        pass   # read-only or busy: left as it is. getData reads the old name as SSW, and converts it when it can
+    if _has_old_names(path):   # an ordinary query writes nothing and takes no lock
+        try:
+            # never while a build, download or update is writing to the file, and never waiting for one
+            with write_lock(path, FlareDatabaseError, "", timeout=0):
+                migrate_source_names(path)
+        except (sqlite3.OperationalError, FlareDatabaseError):
+            pass   # read-only, busy or locked: left as it is. getData reads the old name as SSW, and converts it when it can
     return sqlite3.connect(str(path))
+
+def _has_old_names(path):
+    conn = sqlite3.connect(str(path))
+    try:
+        return any(conn.execute("SELECT 1 FROM flares WHERE source = ? LIMIT 1", (old,)).fetchone()
+                   for old in RENAMED_SOURCES)
+    except sqlite3.DatabaseError:
+        return False
+    finally:
+        conn.close()

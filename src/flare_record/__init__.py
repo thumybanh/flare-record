@@ -1,4 +1,6 @@
 from .exceptions import (
+    FlareDatabaseBuildError,
+    FlareDatabaseDownloadError,
     FlareDatabaseError,
     FlareDatabaseInvalidError,
     FlareDatabaseNotFoundError,
@@ -18,5 +20,7 @@ __all__ = [
     "FlareDatabaseError",
     "FlareDatabaseNotFoundError",
     "FlareDatabaseInvalidError",
+    "FlareDatabaseBuildError",
+    "FlareDatabaseDownloadError",
 ]
  

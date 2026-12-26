@@ -35,6 +35,7 @@ import warnings
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from ._lock import write_lock
 from .db import canonical_source, get_db_path, install_bundled_database, migrate_source_names, validate_database
 from .dedupe import merge_duplicates
 from .exceptions import FlareDatabaseError
@@ -401,13 +402,24 @@ def update_database(sources=None, output_path=None, since=None):
     get_database_info() does not advance.
     Continues from the database you have: the one that ships with the package is copied to the
     default location first if you have none (flare-record-build makes a fresh one).
+    While it runs, build_database() and download_database() on the same file wait for it to finish;
+    if another of them is already writing to it, this waits up to 30 seconds and then raises
+    FlareDatabaseError without changing anything (see build_database()).
     """
     names = _check_sources(sources)
     since = _parse_since(since)
     if since is not None and "SSW" not in names:
         raise ValueError("since only applies to SSW")
     path = Path(output_path) if output_path else get_db_path()
-    install_bundled_database(path)
+    install_bundled_database(path)   # first, outside the lock below: without hard links, it takes the lock itself
+    # One writer at a time (see build_database()): a build or download must not move a new file into
+    # place while this has the old one open, or the rows added here would be lost with it.
+    with write_lock(path, FlareDatabaseError, f"Nothing was changed in {path}.", create_folder=False):
+        return _update_locked(path, names, since)
+
+
+def _update_locked(path, names, since):
+    """The part of update_database() that runs under the write lock."""
     validate_database(path)
     try:
         migrate_source_names(path)   # a database from an earlier build must say SSW before there is anything to continue from
