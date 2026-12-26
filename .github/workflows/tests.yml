@@ -1,0 +1,123 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: pytest (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install the package and its test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install ".[test]"
+
+      # The real_db tests read ~/.flare_record/flares.db. Point HOME at a temporary folder holding a
+      # copy of the bundled database, so they run against the snapshot and nothing is downloaded.
+      - name: Prepare an isolated HOME with a copy of the bundled database
+        run: |
+          mkdir -p "$RUNNER_TEMP/home/.flare_record"
+          cp src/flare_record/data/flares.db "$RUNNER_TEMP/home/.flare_record/flares.db"
+
+      - name: Run the test suite
+        env:
+          HOME: ${{ runner.temp }}/home
+        run: |
+          python -c "from flare_record.db import DEFAULT_DB_PATH; assert DEFAULT_DB_PATH.is_file(), DEFAULT_DB_PATH"
+          python -m pytest -ra -p no:cacheprovider
+
+      - name: Check that the tests left the repository unchanged
+        run: |
+          git diff --exit-code
+          test -z "$(git status --porcelain)" || { git status --porcelain; exit 1; }
+
+  # The write lock uses msvcrt on Windows instead of flock; this runs its tests there.
+  windows-lock:
+    name: write lock on Windows
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install the package and its test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install ".[test]"
+
+      - name: Run the lock tests
+        run: python -m pytest -ra -p no:cacheprovider tests/test_db_lock.py
+
+  package:
+    name: build and install the distributions
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build the wheel and sdist
+        run: |
+          python -m pip install --upgrade pip build
+          python -m build --outdir "$RUNNER_TEMP/dist"
+
+      - name: Check that both distributions contain the bundled database
+        run: |
+          python - "$RUNNER_TEMP/dist" <<'EOF'
+          import glob, hashlib, sys, tarfile, zipfile
+          dist = sys.argv[1]
+          with open("src/flare_record/data/flares.db", "rb") as f:
+              expected = hashlib.sha256(f.read()).hexdigest()
+          (wheel,) = glob.glob(f"{dist}/*.whl")
+          (sdist,) = glob.glob(f"{dist}/*.tar.gz")
+          with zipfile.ZipFile(wheel) as z:
+              assert hashlib.sha256(z.read("flare_record/data/flares.db")).hexdigest() == expected, wheel
+          with tarfile.open(sdist) as t:
+              (member,) = [n for n in t.getnames() if n.endswith("/src/flare_record/data/flares.db")]
+              assert hashlib.sha256(t.extractfile(member).read()).hexdigest() == expected, sdist
+          print(f"flares.db (sha256 {expected}) is in {wheel} and {sdist}")
+          EOF
+
+      - name: Install the wheel and import it outside the source tree
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -m pip install "$RUNNER_TEMP"/dist/*.whl
+          mkdir -p "$RUNNER_TEMP/outside/home"
+          cd "$RUNNER_TEMP/outside"
+          HOME="$RUNNER_TEMP/outside/home" "$RUNNER_TEMP/venv/bin/python" - <<'EOF'
+          import importlib.metadata
+          import flare_record
+          from flare_record import db
+          assert "site-packages" in flare_record.__file__, flare_record.__file__
+          assert importlib.metadata.version("flare_record") == flare_record.__version__, flare_record.__version__
+          assert db.BUNDLED_DB_PATH.is_file(), db.BUNDLED_DB_PATH
+          info = flare_record.get_database_info()   # first use: copies the bundled snapshot into the temporary HOME
+          assert info["total_records"] > 0
+          print(flare_record.__version__, flare_record.__file__, info["total_records"], info["dataset_id"])
+          EOF
+          HOME="$RUNNER_TEMP/outside/home" "$RUNNER_TEMP/venv/bin/flare-record-update" --help > /dev/null
