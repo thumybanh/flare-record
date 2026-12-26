@@ -22,8 +22,15 @@ class FlareDatabaseNotFoundError(FlareDatabaseError):
 
 class FlareDatabaseInvalidError(FlareDatabaseError):
     def __init__(self, path, reason):
+        self.path, self.reason = path, reason
         super().__init__(
             f"The flare database at {path} is invalid: {reason}\n"
             f"Rebuild it with:\n"
             f"    flare-record-build"
         )
+
+class FlareDatabaseBuildError(FlareDatabaseError):
+    """build_database() could not finish. The database at the output path, if there was one, is unchanged."""
+
+class FlareDatabaseDownloadError(FlareDatabaseError):
+    """download_database() could not get a valid database. The one at the output path, if any, is unchanged."""
